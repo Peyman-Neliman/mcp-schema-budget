@@ -165,3 +165,24 @@ def test_render_info_finding_sarif_note_level() -> None:
     sarif = json.loads(render_sarif(report))
     assert sarif["runs"][0]["results"][0]["level"] == "note"
     assert "PASS:" in render_table(report)
+
+
+def test_pathologically_deep_json_is_an_operational_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 100_000, encoding="utf-8")
+    assert main(["audit", str(deep)]) == int(ExitCode.OPERATIONAL_ERROR)
+    err = capsys.readouterr().err
+    assert "too deep to analyze safely" in err
+    assert "Traceback" not in err
+
+
+def test_threshold_errors_are_not_mangled_by_secret_redaction(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = tmp_path / "tools.json"
+    tools.write_text('{"tools": []}', encoding="utf-8")
+    code = main(["audit", str(tools), "--max-total-tokens", "-5"])
+    assert code == int(ExitCode.OPERATIONAL_ERROR)
+    assert "--max-total-tokens must be a positive integer (got -5)." in capsys.readouterr().err

@@ -263,6 +263,17 @@ def _parse_server_config_entry(
 
 def parse_mcp_file(path: Path, thresholds: BudgetThresholds | None = None) -> ParsedSource:
     """Read and parse a single MCP tools/list or server config JSON file (read-only)."""
+    try:
+        return _parse_mcp_file(path, thresholds)
+    except RecursionError:
+        # json.loads/json.dumps recurse per nesting level: ~1,000 levels on Python 3.10/3.11,
+        # far more on 3.12+. Report a clean input error (exit 2) instead of a traceback (exit 1).
+        raise InputError(
+            f"JSON nesting in {_display_path(path)} is too deep to analyze safely."
+        ) from None
+
+
+def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSource:
     active_thresholds = thresholds or BudgetThresholds()
     disp = _display_path(path)
 

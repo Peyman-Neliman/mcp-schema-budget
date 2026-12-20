@@ -204,6 +204,12 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
 def _run_audit(args: argparse.Namespace) -> int:
     try:
         thresholds = _validate_thresholds(args)
+    except InputError as exc:
+        # Flag names and integers only; the secret redactor would turn
+        # "--max-total-tokens must ..." into "--max-total-tokens [REDACTED] be ...".
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return int(ExitCode.OPERATIONAL_ERROR)
+    try:
         paths = [Path(raw) for raw in args.files]
         report = audit_files(paths, thresholds=thresholds, tool_version=__version__)
     except InputError as exc:

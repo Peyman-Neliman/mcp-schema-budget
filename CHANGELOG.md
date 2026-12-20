@@ -5,6 +5,12 @@ All notable changes to `mcp-schema-budget` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-20
+
+### Fixed
+- Pathologically nested JSON (e.g. 100,000 `[` or ~1,200-level schemas on Python 3.10/3.11) now fails cleanly with exit code `2` instead of a `RecursionError` traceback that exited `1` (the "over budget" code).
+- Threshold validation errors are no longer mangled by secret redaction (`--max-total-tokens [REDACTED] be a positive integer` → `--max-total-tokens must be a positive integer`).
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

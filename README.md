@@ -87,7 +87,7 @@ mcp-schema-budget audit examples/lean_tools.json
 
 <!-- verify-cli: audit examples/lean_tools.json -->
 ```text
-mcp-schema-budget v0.1.0 | files=1 | servers=1 | tools=3 | tokens=276/4,000 (0.22% of 128k ctx)
+mcp-schema-budget v0.1.1 | files=1 | servers=1 | tools=3 | tokens=276/4,000 (0.22% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL            SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -107,7 +107,7 @@ mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 
 <!-- verify-cli: audit examples/bloated_tools.json --max-total-tokens 600 -->
 ```text
-mcp-schema-budget v0.1.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
+mcp-schema-budget v0.1.1 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL                      SERVER     TOKENS  PARAMS  DEPTH   BYTES  STATUS
 ------------------------------------------------------------------------------

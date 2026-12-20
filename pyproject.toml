@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-schema-budget"
-version = "0.1.0"
+version = "0.1.1"
 description = "Offline, read-only CLI auditing MCP tools/list JSON and server configs for tool-schema token bloat, verbose descriptions, and context budget thresholds."
 readme = "README.md"
 license = "MIT"
