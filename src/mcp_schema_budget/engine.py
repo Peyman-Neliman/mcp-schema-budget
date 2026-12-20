@@ -7,8 +7,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from mcp_tool_budget import __version__
-from mcp_tool_budget.models import (
+from mcp_schema_budget import __version__
+from mcp_schema_budget.models import (
     AuditReport,
     BudgetThresholds,
     Finding,
@@ -17,10 +17,10 @@ from mcp_tool_budget.models import (
     Severity,
     ToolMetrics,
 )
-from mcp_tool_budget.parser import parse_mcp_file
-from mcp_tool_budget.redactor import redact_text
-from mcp_tool_budget.rules import RULES_BY_ID
-from mcp_tool_budget.tokenizer import ESTIMATOR_ID
+from mcp_schema_budget.parser import parse_mcp_file
+from mcp_schema_budget.redactor import redact_text
+from mcp_schema_budget.rules import RULES_BY_ID
+from mcp_schema_budget.tokenizer import ESTIMATOR_ID
 
 
 def _is_enabled(rule_id: str, thresholds: BudgetThresholds) -> bool:

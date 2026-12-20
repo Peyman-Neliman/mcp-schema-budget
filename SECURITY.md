@@ -2,7 +2,7 @@
 
 ## Threat Model & Safety Guarantees
 
-`mcp-tool-budget` is designed as an offline, strictly read-only MCP schema auditor:
+`mcp-schema-budget` is designed as an offline, strictly read-only MCP schema auditor:
 
 1. **Zero Network Calls:** Never contacts external APIs, never downloads tokenizers, and never phones home.
 2. **Zero Server Execution:** Never spawns MCP servers, never executes commands from `mcpServers`, and never runs subprocesses.
@@ -19,4 +19,4 @@
 ## Reporting a Vulnerability
 
 Please report security issues privately via GitHub Private Vulnerability Reporting:
-`https://github.com/Peyman-Neliman/mcp-tool-budget/security/advisories/new`
+`https://github.com/Peyman-Neliman/mcp-schema-budget/security/advisories/new`

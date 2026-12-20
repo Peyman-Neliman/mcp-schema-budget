@@ -9,24 +9,24 @@ from pathlib import Path
 
 import pytest
 
-from mcp_tool_budget import __version__
-from mcp_tool_budget.cli import main
-from mcp_tool_budget.formatters import render_sarif, render_table
-from mcp_tool_budget.models import AuditReport, BudgetThresholds, ExitCode, Finding, Severity
-from mcp_tool_budget.tokenizer import ESTIMATOR_ID
+from mcp_schema_budget import __version__
+from mcp_schema_budget.cli import main
+from mcp_schema_budget.formatters import render_sarif, render_table
+from mcp_schema_budget.models import AuditReport, BudgetThresholds, ExitCode, Finding, Severity
+from mcp_schema_budget.tokenizer import ESTIMATOR_ID
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_cli_version_rules_and_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["version"]) == int(ExitCode.CLEAN)
-    assert capsys.readouterr().out.strip() == f"mcp-tool-budget {__version__}"
+    assert capsys.readouterr().out.strip() == f"mcp-schema-budget {__version__}"
 
     assert main(["--version"]) == int(ExitCode.CLEAN)
-    assert capsys.readouterr().out.strip() == f"mcp-tool-budget {__version__}"
+    assert capsys.readouterr().out.strip() == f"mcp-schema-budget {__version__}"
 
     assert main([]) == int(ExitCode.CLEAN)
-    assert "usage: mcp-tool-budget" in capsys.readouterr().out
+    assert "usage: mcp-schema-budget" in capsys.readouterr().out
 
     assert main(["rules"]) == int(ExitCode.CLEAN)
     rules_out = capsys.readouterr().out
@@ -41,14 +41,14 @@ def test_cli_version_rules_and_help(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_python_dash_m_entrypoint() -> None:
     proc = subprocess.run(
-        [sys.executable, "-m", "mcp_tool_budget", "--version"],
+        [sys.executable, "-m", "mcp_schema_budget", "--version"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0
-    assert proc.stdout.strip() == f"mcp-tool-budget {__version__}"
+    assert proc.stdout.strip() == f"mcp-schema-budget {__version__}"
 
 
 def test_cli_audit_table_json_sarif_and_top(capsys: pytest.CaptureFixture[str]) -> None:
@@ -66,7 +66,7 @@ def test_cli_audit_table_json_sarif_and_top(capsys: pytest.CaptureFixture[str]) 
     )
     doc = json.loads(capsys.readouterr().out)
     assert doc["schema_version"] == "1.0"
-    assert doc["tool"] == "mcp-tool-budget"
+    assert doc["tool"] == "mcp-schema-budget"
     assert doc["estimator"] == ESTIMATOR_ID
     assert doc["status"] == "OVER_BUDGET"
     assert doc["summary"]["tools_count"] == 4
@@ -88,7 +88,7 @@ def test_cli_audit_table_json_sarif_and_top(capsys: pytest.CaptureFixture[str]) 
     assert sarif["version"] == "2.1.0"
     assert sarif["$schema"].endswith("sarif-2.1.0.json")
     run = sarif["runs"][0]
-    assert run["tool"]["driver"]["name"] == "mcp-tool-budget"
+    assert run["tool"]["driver"]["name"] == "mcp-schema-budget"
     assert len(run["tool"]["driver"]["rules"]) == 6
     assert len(run["results"]) >= 6
     assert all("locations" in r and "ruleId" in r for r in run["results"])

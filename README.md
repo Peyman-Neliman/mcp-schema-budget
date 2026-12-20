@@ -1,17 +1,17 @@
-# mcp-tool-budget
+# mcp-schema-budget
 
-[![CI](https://github.com/Peyman-Neliman/mcp-tool-budget/actions/workflows/ci.yml/badge.svg)](https://github.com/Peyman-Neliman/mcp-tool-budget/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Peyman-Neliman/mcp-tool-budget/blob/main/LICENSE)
+[![CI](https://github.com/Peyman-Neliman/mcp-schema-budget/actions/workflows/ci.yml/badge.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](https://github.com/Peyman-Neliman/mcp-tool-budget/blob/main/pyproject.toml)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/blob/main/pyproject.toml)
 
 **Offline, read-only CLI auditing MCP `tools/list` JSON and server configs for tool-schema token bloat, verbose descriptions, and context budget thresholds.**
 
-![mcp-tool-budget terminal demo](https://raw.githubusercontent.com/Peyman-Neliman/mcp-tool-budget/main/examples/demo.gif)
+![mcp-schema-budget terminal demo](https://raw.githubusercontent.com/Peyman-Neliman/mcp-schema-budget/main/examples/demo.gif)
 
 ---
 
-## Why mcp-tool-budget?
+## Why mcp-schema-budget?
 
 Every enabled Model Context Protocol (MCP) server injects its full `tools/list` JSON schemas into the LLM system prompt on **every single turn**:
 
@@ -19,7 +19,7 @@ Every enabled Model Context Protocol (MCP) server injects its full `tools/list` 
 - Duplicate tool names across servers degrade tool-selection reliability, while missing descriptions leave models guessing.
 - CI pipelines rarely enforce token budgets on MCP tool definitions until latency and context-window costs spike in production.
 
-`mcp-tool-budget` audits MCP JSON exports and `mcpServers` configs **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
+`mcp-schema-budget` audits MCP JSON exports and `mcpServers` configs **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
 
 ---
 
@@ -28,7 +28,7 @@ Every enabled Model Context Protocol (MCP) server injects its full `tools/list` 
 Requires Python `>=3.10` (stdlib only):
 
 ```powershell
-pip install mcp-tool-budget
+pip install mcp-schema-budget
 
 # Or install directly from a local checkout:
 pip install .
@@ -40,20 +40,20 @@ pip install .
 
 ```powershell
 # Audit a clean MCP tools/list export against default budgets (4,000 tokens / 128k ctx)
-mcp-tool-budget audit examples/lean_tools.json
+mcp-schema-budget audit examples/lean_tools.json
 
 # Enforce a strict 600-token total budget across a multi-server catalog
-mcp-tool-budget audit examples/bloated_tools.json --max-total-tokens 600
+mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 
 # Audit multiple files (including mcpServers config JSON) and show only the top 5 heaviest tools
-mcp-tool-budget audit server_a_tools.json server_b_tools.json mcp_config.json --top 5
+mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json --top 5
 
 # Emit schema-versioned JSON or GitHub Code Scanning SARIF 2.1.0 in CI
-mcp-tool-budget audit examples/bloated_tools.json --format json
-mcp-tool-budget audit examples/bloated_tools.json --format sarif --strict
+mcp-schema-budget audit examples/bloated_tools.json --format json
+mcp-schema-budget audit examples/bloated_tools.json --format sarif --strict
 
 # List all built-in diagnostic rules (MTB001-MTB006)
-mcp-tool-budget rules
+mcp-schema-budget rules
 ```
 
 ### Supported Input Formats (UTF-8 BOM Safe)
@@ -77,17 +77,17 @@ mcp-tool-budget rules
 
 ## Verified Live CLI Output
 
-All outputs below were captured verbatim from running `mcp-tool-budget`.
+All outputs below were captured verbatim from running `mcp-schema-budget`.
 
 ### 1. Clean Lean Toolset (`PASS`, `exit 0`)
 
 ```powershell
-mcp-tool-budget audit examples/lean_tools.json
+mcp-schema-budget audit examples/lean_tools.json
 ```
 
 <!-- verify-cli: audit examples/lean_tools.json -->
 ```text
-mcp-tool-budget v0.1.0 | files=1 | servers=1 | tools=3 | tokens=276/4,000 (0.22% of 128k ctx)
+mcp-schema-budget v0.1.0 | files=1 | servers=1 | tools=3 | tokens=276/4,000 (0.22% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL            SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -102,12 +102,12 @@ PASS: Within budget (276/4,000 tokens, 0.22% of 128k ctx); 0 error(s), 0 warning
 ### 2. Bloated Multi-Server Catalog (`OVER_BUDGET`, `exit 1`)
 
 ```powershell
-mcp-tool-budget audit examples/bloated_tools.json --max-total-tokens 600
+mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 ```
 
 <!-- verify-cli: audit examples/bloated_tools.json --max-total-tokens 600 -->
 ```text
-mcp-tool-budget v0.1.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
+mcp-schema-budget v0.1.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL                      SERVER     TOKENS  PARAMS  DEPTH   BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -134,7 +134,7 @@ OVER_BUDGET: 4,084/600 tokens (3.19% of 128k ctx) | 3 error(s), 4 warning(s).
 ### 3. Built-In Diagnostic Rules (`rules`)
 
 ```powershell
-mcp-tool-budget rules
+mcp-schema-budget rules
 ```
 
 <!-- verify-cli: rules -->
@@ -166,7 +166,7 @@ MTB006  WARNING   context     High context-window share consumed by tool schemas
 
 ## Deterministic Offline Token Estimation
 
-`mcp-tool-budget` uses a transparent, deterministic offline BPE-style heuristic (`deterministic-bpe-heuristic-v1`) over canonical compact JSON (`json.dumps(..., separators=(",", ":"))`) combining:
+`mcp-schema-budget` uses a transparent, deterministic offline BPE-style heuristic (`deterministic-bpe-heuristic-v1`) over canonical compact JSON (`json.dumps(..., separators=(",", ":"))`) combining:
 
 - Compact JSON structural punctuation merging (`{"`, `":"`, `","`, `"}`, etc.),
 - CamelCase and snake_case subword chunking,
@@ -187,8 +187,8 @@ Because it requires zero external tokenizer files or API calls, estimates are 10
 ## Roadmap to `v1.0.0`
 
 - **`v0.1.0`:** Core `audit`, `rules`, and `version` CLI; raw `tools/list`, JSON-RPC 2.0, multi-server catalog, and `mcpServers` config support; deterministic offline estimator; `MTB001`–`MTB006`; `table`/`json`/`sarif` outputs.
-- **`v0.2.0`:** Baseline diffing (`mcp-tool-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
-- **`v0.5.0`:** Optional config file (`mcp-tool-budget.toml`) for per-server budgets, allowlists, and custom provider framing profiles.
+- **`v0.2.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
+- **`v0.5.0`:** Optional config file (`mcp-schema-budget.toml`) for per-server budgets, allowlists, and custom provider framing profiles.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON contract and long-term SemVer guarantee.
 
 ---

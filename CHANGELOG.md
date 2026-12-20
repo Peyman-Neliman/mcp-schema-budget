@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `mcp-tool-budget` will be documented in this file.
+All notable changes to `mcp-schema-budget` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2026-12-20
 
 ### Added
-- Zero-dependency, offline, read-only CLI (`mcp-tool-budget audit`, `rules`, `version`) auditing MCP `tools/list` JSON and `mcpServers` configs for token bloat and schema complexity.
+- Zero-dependency, offline, read-only CLI (`mcp-schema-budget audit`, `rules`, `version`) auditing MCP `tools/list` JSON and `mcpServers` configs for token bloat and schema complexity.
 - Support for raw `tools/list` JSON (`{"tools": [...]}`), JSON-RPC 2.0 envelopes (`{"jsonrpc": "2.0", "result": {"tools": [...]}}`), multi-server catalogs (`{"servers": {...}}`), and `mcpServers` config files (estimating sanitized static server registration overhead), all UTF-8 BOM safe.
 - Deterministic offline BPE-style token estimator (`deterministic-bpe-heuristic-v1`) reporting estimated tokens alongside exact compact JSON byte and character counts.
 - Six built-in diagnostic rules (`MTB001`–`MTB006`) covering total token budget, per-tool token caps, verbose descriptions, parameter count and nesting depth, duplicate tool names / missing descriptions, and context-window share thresholds.

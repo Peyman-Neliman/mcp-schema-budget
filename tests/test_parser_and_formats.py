@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from mcp_tool_budget import parser as parser_mod
-from mcp_tool_budget.models import BudgetThresholds, InputError
-from mcp_tool_budget.parser import analyze_input_schema, parse_mcp_file
+from mcp_schema_budget import parser as parser_mod
+from mcp_schema_budget.models import BudgetThresholds, InputError
+from mcp_schema_budget.parser import analyze_input_schema, parse_mcp_file
 
 
 def _write_json(path: Path, data: Any, *, bom: bool = False) -> Path:

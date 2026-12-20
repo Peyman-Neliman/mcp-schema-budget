@@ -1,6 +1,6 @@
-# Contributing to mcp-tool-budget
+# Contributing to mcp-schema-budget
 
-Thank you for contributing to **mcp-tool-budget**!
+Thank you for contributing to **mcp-schema-budget**!
 
 ## Development Setup
 
@@ -18,7 +18,7 @@ $env:PYTHONUTF8 = "1"
 .venv\Scripts\ruff.exe check .
 .venv\Scripts\ruff.exe format --check .
 .venv\Scripts\mypy.exe --strict src tests
-.venv\Scripts\pytest.exe --cov=src/mcp_tool_budget --cov-report=term-missing --cov-fail-under=90
+.venv\Scripts\pytest.exe --cov=src/mcp_schema_budget --cov-report=term-missing --cov-fail-under=90
 .venv\Scripts\pip-audit.exe --local --skip-editable
 ```
 

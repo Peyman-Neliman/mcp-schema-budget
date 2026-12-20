@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a parsing issue, token estimation bug, or Windows/Unicode edge case in mcp-tool-budget
+description: Report a parsing issue, token estimation bug, or Windows/Unicode edge case in mcp-schema-budget
 labels: ["bug", "triage"]
 body:
   - type: textarea
@@ -20,7 +20,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: mcp-tool-budget & Python versions
-      placeholder: "e.g., mcp-tool-budget 0.1.0, Python 3.12, Windows 11"
+      label: mcp-schema-budget & Python versions
+      placeholder: "e.g., mcp-schema-budget 0.1.0, Python 3.12, Windows 11"
     validations:
       required: true

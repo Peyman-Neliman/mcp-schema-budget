@@ -1,4 +1,4 @@
-"""Command-line interface for mcp-tool-budget."""
+"""Command-line interface for mcp-schema-budget."""
 
 from __future__ import annotations
 
@@ -9,18 +9,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from mcp_tool_budget import __version__
-from mcp_tool_budget.engine import audit_files
-from mcp_tool_budget.formatters import (
+from mcp_schema_budget import __version__
+from mcp_schema_budget.engine import audit_files
+from mcp_schema_budget.formatters import (
     render_json,
     render_rules_json,
     render_rules_table,
     render_sarif,
     render_table,
 )
-from mcp_tool_budget.models import BudgetThresholds, ExitCode, InputError
-from mcp_tool_budget.redactor import redact_text
-from mcp_tool_budget.rules import RULES, RULES_BY_ID
+from mcp_schema_budget.models import BudgetThresholds, ExitCode, InputError
+from mcp_schema_budget.redactor import redact_text
+from mcp_schema_budget.rules import RULES, RULES_BY_ID
 
 
 def configure_utf8_streams() -> None:
@@ -34,7 +34,7 @@ def configure_utf8_streams() -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mcp-tool-budget",
+        prog="mcp-schema-budget",
         description=(
             "Offline, read-only CLI auditing MCP tools/list JSON and server configs "
             "for tool-schema token bloat, verbose descriptions, and context budget thresholds."
@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"mcp-tool-budget {__version__}",
+        version=f"mcp-schema-budget {__version__}",
     )
 
     subparsers = parser.add_subparsers(dest="subcommand")
@@ -147,7 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # version subcommand
-    subparsers.add_parser("version", help="Print the installed mcp-tool-budget version.")
+    subparsers.add_parser("version", help="Print the installed mcp-schema-budget version.")
 
     return parser
 
@@ -182,7 +182,8 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         rid = raw_rule.strip().upper()
         if rid not in RULES_BY_ID:
             raise InputError(
-                f"Unknown rule ID '{redact_text(rid)}'. Run 'mcp-tool-budget rules' for valid IDs."
+                f"Unknown rule ID '{redact_text(rid)}'. "
+                "Run 'mcp-schema-budget rules' for valid IDs."
             )
         disabled_rules.add(rid)
 
@@ -230,7 +231,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(code) if isinstance(code, int) else int(ExitCode.OPERATIONAL_ERROR)
 
     if args.subcommand == "version":
-        print(f"mcp-tool-budget {__version__}")
+        print(f"mcp-schema-budget {__version__}")
         return int(ExitCode.CLEAN)
 
     if args.subcommand == "rules":

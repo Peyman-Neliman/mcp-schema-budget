@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from mcp_tool_budget.engine import audit_files
-from mcp_tool_budget.models import BudgetThresholds, ExitCode, Severity
+from mcp_schema_budget.engine import audit_files
+from mcp_schema_budget.models import BudgetThresholds, ExitCode, Severity
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

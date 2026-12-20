@@ -1,15 +1,15 @@
-"""Output formatters for mcp-tool-budget: ASCII table, JSON, and SARIF 2.1.0."""
+"""Output formatters for mcp-schema-budget: ASCII table, JSON, and SARIF 2.1.0."""
 
 from __future__ import annotations
 
 import json
 from typing import Any
 
-from mcp_tool_budget.models import AuditReport, RuleSpec, Severity, ToolMetrics
-from mcp_tool_budget.rules import RULES
+from mcp_schema_budget.models import AuditReport, RuleSpec, Severity, ToolMetrics
+from mcp_schema_budget.rules import RULES
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
-TOOL_INFO_URI = "https://github.com/Peyman-Neliman/mcp-tool-budget"
+TOOL_INFO_URI = "https://github.com/Peyman-Neliman/mcp-schema-budget"
 
 
 def _sarif_level(severity: Severity) -> str:
@@ -37,7 +37,7 @@ def render_table(report: AuditReport) -> str:
     """Render a crisp, deterministic ASCII table suitable for terminals and CI logs."""
     ctx_lbl = _fmt_ctx_window(report.thresholds.context_window)
     lines: list[str] = [
-        f"mcp-tool-budget v{report.tool_version} | files={len(report.sources)} | "
+        f"mcp-schema-budget v{report.tool_version} | files={len(report.sources)} | "
         f"servers={report.servers_count} | tools={len(report.tools)} | "
         f"tokens={report.total_tokens:,}/{report.thresholds.max_total_tokens:,} "
         f"({report.context_share_pct:.2f}% of {ctx_lbl} ctx)"
@@ -158,7 +158,7 @@ def render_json(report: AuditReport) -> str:
     visible = _visible_tools(report)
     payload: dict[str, Any] = {
         "schema_version": "1.0",
-        "tool": "mcp-tool-budget",
+        "tool": "mcp-schema-budget",
         "tool_version": report.tool_version,
         "estimator": report.estimator,
         "status": report.status_label,
@@ -300,7 +300,7 @@ def render_sarif(report: AuditReport) -> str:
             {
                 "tool": {
                     "driver": {
-                        "name": "mcp-tool-budget",
+                        "name": "mcp-schema-budget",
                         "version": report.tool_version,
                         "informationUri": TOOL_INFO_URI,
                         "rules": sarif_rules,
@@ -334,7 +334,7 @@ def render_rules_json(rules: tuple[RuleSpec, ...] = RULES) -> str:
     """Render all built-in MTB001-MTB006 diagnostic rules as JSON."""
     payload = {
         "schema_version": "1.0",
-        "tool": "mcp-tool-budget",
+        "tool": "mcp-schema-budget",
         "rules": [
             {
                 "rule_id": r.rule_id,

@@ -9,15 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mcp_tool_budget.models import (
+from mcp_schema_budget.models import (
     BudgetThresholds,
     InputError,
     ParsedSource,
     ServerConfigOverhead,
     ToolMetrics,
 )
-from mcp_tool_budget.redactor import redact_args, redact_path, redact_text
-from mcp_tool_budget.tokenizer import estimate_json_tokens
+from mcp_schema_budget.redactor import redact_args, redact_path, redact_text
+from mcp_schema_budget.tokenizer import estimate_json_tokens
 
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MiB read safety bound
 _MAX_SCHEMA_WALK_DEPTH = 64

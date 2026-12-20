@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mcp_tool_budget.tokenizer import ESTIMATOR_ID, estimate_json_tokens, estimate_text_tokens
+from mcp_schema_budget.tokenizer import ESTIMATOR_ID, estimate_json_tokens, estimate_text_tokens
 
 
 def test_estimate_text_tokens_empty_and_basic_words() -> None:

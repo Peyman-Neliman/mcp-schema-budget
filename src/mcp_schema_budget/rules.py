@@ -1,10 +1,10 @@
-"""Built-in diagnostic rule catalog (MTB001-MTB006) for mcp-tool-budget."""
+"""Built-in diagnostic rule catalog (MTB001-MTB006) for mcp-schema-budget."""
 
 from __future__ import annotations
 
-from mcp_tool_budget.models import RuleSpec, Severity
+from mcp_schema_budget.models import RuleSpec, Severity
 
-_DOC_BASE = "https://github.com/Peyman-Neliman/mcp-tool-budget#diagnostic-rules"
+_DOC_BASE = "https://github.com/Peyman-Neliman/mcp-schema-budget#diagnostic-rules"
 
 RULES: tuple[RuleSpec, ...] = (
     RuleSpec(

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mcp_tool_budget.cli import main
-from mcp_tool_budget.models import ExitCode
-from mcp_tool_budget.redactor import (
+from mcp_schema_budget.cli import main
+from mcp_schema_budget.models import ExitCode
+from mcp_schema_budget.redactor import (
     REDACTED,
     is_sensitive_key,
     redact_args,

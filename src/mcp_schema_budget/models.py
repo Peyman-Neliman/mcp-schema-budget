@@ -1,4 +1,4 @@
-"""Core immutable data models for mcp-tool-budget."""
+"""Core immutable data models for mcp-schema-budget."""
 
 from __future__ import annotations
 
