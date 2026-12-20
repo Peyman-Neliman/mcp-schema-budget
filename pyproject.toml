@@ -17,13 +17,13 @@ keywords = [
   "mcp",
   "model-context-protocol",
   "token-budget",
+  "tool-schema",
   "context-window",
   "llm",
   "sarif",
   "cli",
   "linter",
   "developer-tools",
-  "python",
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
