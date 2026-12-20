@@ -1,0 +1,67 @@
+{
+  "server": "workspace",
+  "tools": [
+    {
+      "name": "read_file",
+      "description": "Read UTF-8 text from a workspace file within an optional line range.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Workspace-relative file path."
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "1-based inclusive start line."
+          },
+          "end_line": {
+            "type": "integer",
+            "description": "1-based inclusive end line."
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "search_code",
+      "description": "Search workspace source files for a literal pattern or glob filter.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Literal search string."
+          },
+          "glob": {
+            "type": "string",
+            "description": "Optional filename glob such as '*.py'."
+          },
+          "max_results": {
+            "type": "integer",
+            "description": "Maximum matching lines to return."
+          }
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "list_directory",
+      "description": "List immediate files and folders in a workspace directory.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Workspace-relative directory path."
+          },
+          "include_hidden": {
+            "type": "boolean",
+            "description": "Include dot-prefixed entries."
+          }
+        },
+        "required": ["path"]
+      }
+    }
+  ]
+}

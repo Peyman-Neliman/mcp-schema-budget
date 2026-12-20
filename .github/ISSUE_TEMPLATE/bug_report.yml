@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a parsing issue, token estimation bug, or Windows/Unicode edge case in mcp-tool-budget
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected CLI output, rule trigger, or exit code.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Exact CLI command and sanitized synthetic JSON sample
+      description: Redact any secrets or personal paths before pasting.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: mcp-tool-budget & Python versions
+      placeholder: "e.g., mcp-tool-budget 0.1.0, Python 3.12, Windows 11"
+    validations:
+      required: true

@@ -1,0 +1,251 @@
+"""Command-line interface for mcp-tool-budget."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import math
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from mcp_tool_budget import __version__
+from mcp_tool_budget.engine import audit_files
+from mcp_tool_budget.formatters import (
+    render_json,
+    render_rules_json,
+    render_rules_table,
+    render_sarif,
+    render_table,
+)
+from mcp_tool_budget.models import BudgetThresholds, ExitCode, InputError
+from mcp_tool_budget.redactor import redact_text
+from mcp_tool_budget.rules import RULES, RULES_BY_ID
+
+
+def configure_utf8_streams() -> None:
+    """Ensure stdout/stderr emit UTF-8 cleanly on Windows cp1252 consoles."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError):
+                reconfigure(encoding="utf-8", errors="replace")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mcp-tool-budget",
+        description=(
+            "Offline, read-only CLI auditing MCP tools/list JSON and server configs "
+            "for tool-schema token bloat, verbose descriptions, and context budget thresholds."
+        ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"mcp-tool-budget {__version__}",
+    )
+
+    subparsers = parser.add_subparsers(dest="subcommand")
+
+    # audit subcommand
+    audit_p = subparsers.add_parser(
+        "audit",
+        help="Audit one or more MCP tools/list or server config JSON files (read-only).",
+    )
+    audit_p.add_argument(
+        "files",
+        nargs="+",
+        metavar="FILE",
+        help="One or more MCP tools/list, JSON-RPC, server catalog, or mcpServers JSON files.",
+    )
+    audit_p.add_argument(
+        "--max-total-tokens",
+        type=int,
+        default=4000,
+        metavar="N",
+        help="Maximum combined estimated token budget across all tools/configs (default: 4000).",
+    )
+    audit_p.add_argument(
+        "--max-tool-tokens",
+        type=int,
+        default=500,
+        metavar="N",
+        help="Maximum estimated tokens allowed for a single tool definition (default: 500).",
+    )
+    audit_p.add_argument(
+        "--max-desc-chars",
+        type=int,
+        default=300,
+        metavar="N",
+        help="Maximum characters allowed in a tool or parameter description (default: 300).",
+    )
+    audit_p.add_argument(
+        "--max-params",
+        type=int,
+        default=12,
+        metavar="N",
+        help="Maximum top-level parameters allowed per tool inputSchema (default: 12).",
+    )
+    audit_p.add_argument(
+        "--max-depth",
+        type=int,
+        default=4,
+        metavar="N",
+        help="Maximum JSON Schema nesting depth allowed per tool (default: 4).",
+    )
+    audit_p.add_argument(
+        "--context-window",
+        type=int,
+        default=128000,
+        metavar="N",
+        help="Target LLM context window in tokens for share calculation (default: 128000).",
+    )
+    audit_p.add_argument(
+        "--max-context-pct",
+        type=float,
+        default=5.0,
+        metavar="PCT",
+        help="Warn via MTB006 when schemas exceed PCT%% of --context-window (default: 5.0).",
+    )
+    audit_p.add_argument(
+        "--format",
+        choices=("table", "json", "sarif"),
+        default="table",
+        help="Output format (default: table).",
+    )
+    audit_p.add_argument(
+        "--strict",
+        action="store_true",
+        help="Treat warning findings (MTB003-MTB006) as failures (exit code 1).",
+    )
+    audit_p.add_argument(
+        "--top",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Show only the top N heaviest tools in output (budget still evaluates all tools).",
+    )
+    audit_p.add_argument(
+        "--disable",
+        action="append",
+        default=[],
+        metavar="RULE_ID",
+        help="Disable a specific rule ID such as MTB003 (may be repeated).",
+    )
+
+    # rules subcommand
+    rules_p = subparsers.add_parser(
+        "rules",
+        help="List all built-in diagnostic rules (MTB001-MTB006).",
+    )
+    rules_p.add_argument(
+        "--format",
+        choices=("table", "json"),
+        default="table",
+        help="Output format (default: table).",
+    )
+
+    # version subcommand
+    subparsers.add_parser("version", help="Print the installed mcp-tool-budget version.")
+
+    return parser
+
+
+def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
+    positive_int_flags = (
+        ("--max-total-tokens", args.max_total_tokens),
+        ("--max-tool-tokens", args.max_tool_tokens),
+        ("--max-desc-chars", args.max_desc_chars),
+        ("--max-params", args.max_params),
+        ("--max-depth", args.max_depth),
+        ("--context-window", args.context_window),
+    )
+    for flag, value in positive_int_flags:
+        if value < 1:
+            raise InputError(f"{flag} must be a positive integer (got {value}).")
+
+    if args.top is not None and args.top < 1:
+        raise InputError(f"--top must be a positive integer (got {args.top}).")
+
+    if (
+        not math.isfinite(args.max_context_pct)
+        or args.max_context_pct <= 0.0
+        or args.max_context_pct > 100.0
+    ):
+        raise InputError(
+            f"--max-context-pct must be between 0 (exclusive) and 100 (got {args.max_context_pct})."
+        )
+
+    disabled_rules: set[str] = set()
+    for raw_rule in args.disable:
+        rid = raw_rule.strip().upper()
+        if rid not in RULES_BY_ID:
+            raise InputError(
+                f"Unknown rule ID '{redact_text(rid)}'. Run 'mcp-tool-budget rules' for valid IDs."
+            )
+        disabled_rules.add(rid)
+
+    return BudgetThresholds(
+        max_total_tokens=args.max_total_tokens,
+        max_tool_tokens=args.max_tool_tokens,
+        max_desc_chars=args.max_desc_chars,
+        max_params=args.max_params,
+        max_depth=args.max_depth,
+        context_window=args.context_window,
+        max_context_pct=args.max_context_pct,
+        strict=bool(args.strict),
+        top=args.top,
+        disabled_rules=frozenset(disabled_rules),
+    )
+
+
+def _run_audit(args: argparse.Namespace) -> int:
+    try:
+        thresholds = _validate_thresholds(args)
+        paths = [Path(raw) for raw in args.files]
+        report = audit_files(paths, thresholds=thresholds, tool_version=__version__)
+    except InputError as exc:
+        print(f"ERROR: {redact_text(str(exc))}", file=sys.stderr)
+        return int(ExitCode.OPERATIONAL_ERROR)
+
+    if args.format == "json":
+        print(render_json(report))
+    elif args.format == "sarif":
+        print(render_sarif(report))
+    else:
+        print(render_table(report))
+
+    return int(report.exit_code)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entry point returning POSIX/Windows exit code."""
+    configure_utf8_streams()
+    parser = build_parser()
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+    except SystemExit as exc:
+        code = exc.code
+        return int(code) if isinstance(code, int) else int(ExitCode.OPERATIONAL_ERROR)
+
+    if args.subcommand == "version":
+        print(f"mcp-tool-budget {__version__}")
+        return int(ExitCode.CLEAN)
+
+    if args.subcommand == "rules":
+        if args.format == "json":
+            print(render_rules_json(RULES))
+        else:
+            print(render_rules_table(RULES))
+        return int(ExitCode.CLEAN)
+
+    if args.subcommand == "audit":
+        return _run_audit(args)
+
+    parser.print_help()
+    return int(ExitCode.CLEAN)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

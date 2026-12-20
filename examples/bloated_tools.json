@@ -1,0 +1,692 @@
+{
+  "servers": {
+    "crm": {
+      "tools": [
+        {
+          "name": "query_enterprise_records",
+          "description": "Execute a multi-entity federated enterprise CRM query across accounts, contacts, opportunities, support tickets, renewal forecasts, billing ledgers, audit trails, and territory hierarchies. Always validate caller permissions, normalize ISO-8601 timestamps to UTC, verify pagination cursors before issuing follow-up calls, prefer indexed predicates over full-table scans, and consult the internal CRM query guide for legacy schema migration notes and deprecation schedules.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "entity_type": {
+                "type": "string",
+                "enum": [
+                  "account",
+                  "contact",
+                  "opportunity",
+                  "ticket",
+                  "invoice",
+                  "subscription",
+                  "contract",
+                  "campaign",
+                  "territory",
+                  "activity_log",
+                  "renewal_forecast",
+                  "partner_channel"
+                ],
+                "description": "Primary CRM object type to query across the federated regional cluster. Use singular canonical object identifiers matching the versioned entity catalog; legacy plural aliases are deprecated and may incur additional routing hops or slower query planner resolution across multi-region replicas during peak reporting windows."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Explicit projection list of field names to retrieve for each matched entity record in the result payload."
+              },
+              "filter_expression": {
+                "type": "object",
+                "description": "Deeply nested boolean predicate tree for filtering records across related CRM entities and historical snapshots.",
+                "properties": {
+                  "operator": {
+                    "type": "string",
+                    "enum": ["AND", "OR", "NOT"],
+                    "description": "Logical combinator applied to nested condition groups."
+                  },
+                  "group": {
+                    "type": "object",
+                    "description": "Second-level condition group for compound predicates.",
+                    "properties": {
+                      "relation": {
+                        "type": "string",
+                        "description": "Related entity traversal edge name."
+                      },
+                      "nested_criteria": {
+                        "type": "object",
+                        "description": "Third-level nested filter block for joined records.",
+                        "properties": {
+                          "temporal_scope": {
+                            "type": "object",
+                            "description": "Fourth-level time-window restriction on joined records.",
+                            "properties": {
+                              "audit_window": {
+                                "type": "object",
+                                "description": "Fifth-level granular audit comparison filter.",
+                                "properties": {
+                                  "from_iso": {
+                                    "type": "string",
+                                    "description": "Inclusive UTC ISO-8601 start timestamp."
+                                  },
+                                  "to_iso": {
+                                    "type": "string",
+                                    "description": "Exclusive UTC ISO-8601 end timestamp."
+                                  },
+                                  "revision_state": {
+                                    "type": "string",
+                                    "enum": ["current", "archived", "pending_review", "superseded"],
+                                    "description": "Target historical revision state to inspect."
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "match_mode": {
+                            "type": "string",
+                            "enum": ["exact", "prefix", "contains", "regex", "fuzzy"],
+                            "description": "String matching behavior for predicate values."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "sort_rules": {
+                "type": "array",
+                "description": "Ordered list of sort specifications applied to matching rows.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "description": "Field name used for sorting."
+                    },
+                    "direction": {
+                      "type": "string",
+                      "enum": ["asc", "desc"],
+                      "description": "Sort direction."
+                    },
+                    "nulls": {
+                      "type": "string",
+                      "enum": ["first", "last"],
+                      "description": "Null ordering preference."
+                    }
+                  }
+                }
+              },
+              "page_size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500,
+                "default": 50,
+                "description": "Maximum number of records returned in a single page."
+              },
+              "page_cursor": {
+                "type": "string",
+                "description": "Opaque continuation cursor returned by a prior query response."
+              },
+              "include_archived": {
+                "type": "boolean",
+                "default": false,
+                "description": "Include soft-deleted and archived records in query results."
+              },
+              "include_audit_metadata": {
+                "type": "boolean",
+                "default": false,
+                "description": "Attach created_by, updated_by, revision_id, and checksum fields."
+              },
+              "expand_relations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "owner",
+                    "parent_account",
+                    "primary_contact",
+                    "line_items",
+                    "billing_schedule",
+                    "support_entitlements",
+                    "escalation_history",
+                    "custom_attributes"
+                  ]
+                },
+                "description": "Related object collections to hydrate inline inside every returned record."
+              },
+              "region_routing": {
+                "type": "string",
+                "enum": ["auto", "us-east", "us-west", "eu-central", "eu-west", "ap-southeast", "ap-northeast"],
+                "description": "Regional read-replica preference for data-residency compliant queries."
+              },
+              "consistency_level": {
+                "type": "string",
+                "enum": ["eventual", "session", "bounded_staleness", "strong"],
+                "description": "Replica read consistency guarantee for the federated query."
+              },
+              "currency_code": {
+                "type": "string",
+                "enum": ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "SEK", "SGD"],
+                "description": "Target ISO-4217 currency for normalized monetary aggregations."
+              },
+              "fiscal_calendar": {
+                "type": "string",
+                "enum": ["standard_gregorian", "enterprise_445", "retail_544", "legacy_q1_feb"],
+                "description": "Fiscal period calendar used when grouping quarterly totals."
+              },
+              "output_format": {
+                "type": "string",
+                "enum": ["compact_json", "expanded_json", "flat_table", "ndjson_rows", "csv_preview"],
+                "description": "Serialization layout returned in the tool response body."
+              },
+              "aggregation_specs": {
+                "type": "array",
+                "description": "Optional rollup metrics computed over the matched entity set.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "metric_name": {
+                      "type": "string",
+                      "description": "Label assigned to the computed metric column."
+                    },
+                    "operation": {
+                      "type": "string",
+                      "enum": ["count", "count_distinct", "sum", "avg", "min", "max", "p50", "p90", "p99"],
+                      "description": "Statistical aggregation function to compute."
+                    },
+                    "target_field": {
+                      "type": "string",
+                      "description": "Numeric or categorical field evaluated by the aggregation."
+                    },
+                    "group_by": {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "description": "Grouping dimensions for bucketed rollups."
+                    }
+                  }
+                }
+              },
+              "export_destination": {
+                "type": "object",
+                "description": "Optional async export settings for large result sets.",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": ["inline", "object_store_staging", "warehouse_temp_table"],
+                    "description": "Delivery mode for query results."
+                  },
+                  "compression": {
+                    "type": "string",
+                    "enum": ["none", "gzip", "zstd", "parquet_snappy"],
+                    "description": "Compression codec applied to staged exports."
+                  },
+                  "retention_hours": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 168,
+                    "description": "Expiration window in hours for staged export artifacts."
+                  },
+                  "partition_keys": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Partition columns written into staged export directories."
+                  }
+                }
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 60000,
+                "default": 15000,
+                "description": "Server-side query execution deadline in milliseconds."
+              },
+              "explain_plan": {
+                "type": "boolean",
+                "default": false,
+                "description": "Return query planner cost diagnostics and index usage details alongside rows."
+              },
+              "cache_policy": {
+                "type": "object",
+                "description": "Edge and regional read-through cache controls for repeated reporting queries.",
+                "properties": {
+                  "strategy": {
+                    "type": "string",
+                    "enum": ["bypass", "prefer_cache", "stale_while_revalidate", "force_refresh"],
+                    "description": "Cache lookup and invalidation policy applied to query execution."
+                  },
+                  "ttl_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400,
+                    "description": "Maximum time-to-live in seconds for cached query segments."
+                  },
+                  "cache_namespace": {
+                    "type": "string",
+                    "description": "Tenant-scoped cache namespace key isolating report projections."
+                  },
+                  "bypass_on_write_fence": {
+                    "type": "boolean",
+                    "description": "Bypass cached pages when a recent mutation fence token is detected."
+                  }
+                }
+              },
+              "redaction_profile": {
+                "type": "object",
+                "description": "Field-level masking and privacy transformation directives for exported rows.",
+                "properties": {
+                  "profile_name": {
+                    "type": "string",
+                    "enum": ["none", "standard_pii", "strict_financial", "gdpr_minimal", "hipaa_safe_harbor"],
+                    "description": "Compliance masking preset applied to sensitive attributes."
+                  },
+                  "mask_email_domains": {
+                    "type": "boolean",
+                    "description": "Replace contact email local parts with deterministic placeholders."
+                  },
+                  "mask_phone_numbers": {
+                    "type": "boolean",
+                    "description": "Redact phone numbers except country prefix and trailing digits."
+                  },
+                  "strip_freeform_notes": {
+                    "type": "boolean",
+                    "description": "Omit unstructured activity notes and ticket comment threads."
+                  },
+                  "allowlisted_fields": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Explicit fields exempt from standard compliance masking."
+                  }
+                }
+              },
+              "join_hints": {
+                "type": "array",
+                "description": "Optional query planner hints governing cross-entity join execution order.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "left_entity": {
+                      "type": "string",
+                      "description": "Driving entity name in the federated join step."
+                    },
+                    "right_entity": {
+                      "type": "string",
+                      "description": "Joined target entity name."
+                    },
+                    "algorithm": {
+                      "type": "string",
+                      "enum": ["hash_join", "merge_join", "broadcast_lookup", "index_nested_loop"],
+                      "description": "Preferred physical join algorithm."
+                    },
+                    "cardinality_hint": {
+                      "type": "string",
+                      "enum": ["one_to_one", "one_to_many", "many_to_one", "many_to_many"],
+                      "description": "Estimated join fan-out ratio for memory reservation."
+                    }
+                  }
+                }
+              }
+            },
+            "required": ["entity_type"]
+          }
+        },
+        {
+          "name": "fetch_record",
+          "description": "Fetch a single CRM record by canonical identifier with optional field projection.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "entity_type": {
+                "type": "string",
+                "enum": ["account", "contact", "opportunity", "ticket"],
+                "description": "CRM object type."
+              },
+              "record_id": {
+                "type": "string",
+                "description": "Canonical record identifier."
+              },
+              "fields": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Optional subset of fields to return."
+              }
+            },
+            "required": ["entity_type", "record_id"]
+          }
+        }
+      ]
+    },
+    "infra": {
+      "tools": [
+        {
+          "name": "deploy_cloud_pipeline",
+          "description": "Orchestrate multi-region infrastructure releases with canary rollout controls, health probes, traffic shifting, rollback policies, and compliance verification.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "service_name": {
+                "type": "string",
+                "description": "Registered microservice identifier in the platform catalog."
+              },
+              "environment": {
+                "type": "string",
+                "enum": ["dev", "qa", "staging", "preprod", "prod-us", "prod-eu", "prod-apac", "prod-global"],
+                "description": "Target deployment environment ring."
+              },
+              "artifact_digest": {
+                "type": "string",
+                "description": "Immutable container image or bundle SHA-256 digest."
+              },
+              "rollout_strategy": {
+                "type": "object",
+                "description": "Progressive traffic shifting and verification configuration.",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": ["rolling", "blue_green", "canary_linear", "canary_exponential", "shadow_mirror"],
+                    "description": "Traffic transition algorithm."
+                  },
+                  "canary_steps_pct": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "description": "Ordered traffic percentage increments during canary promotion."
+                  },
+                  "bake_seconds": {
+                    "type": "integer",
+                    "description": "Observation hold time after each traffic increment."
+                  },
+                  "max_unavailable_pct": {
+                    "type": "integer",
+                    "description": "Maximum percentage of replicas allowed unavailable simultaneously."
+                  },
+                  "max_surge_pct": {
+                    "type": "integer",
+                    "description": "Maximum surge capacity provisioned during rollout."
+                  },
+                  "auto_promote": {
+                    "type": "boolean",
+                    "description": "Promote automatically when all SLO gates remain green."
+                  }
+                }
+              },
+              "health_checks": {
+                "type": "array",
+                "description": "Synthetic probes and metric SLO checks evaluated during rollout.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "probe_name": {
+                      "type": "string",
+                      "description": "Human-readable probe label."
+                    },
+                    "probe_type": {
+                      "type": "string",
+                      "enum": ["http_get", "grpc_health", "prometheus_slo", "synthetic_txn", "error_budget_burn"],
+                      "description": "Verification check category."
+                    },
+                    "endpoint_path": {
+                      "type": "string",
+                      "description": "Health endpoint path or metric query identifier."
+                    },
+                    "interval_seconds": {
+                      "type": "integer",
+                      "description": "Polling cadence in seconds."
+                    },
+                    "timeout_seconds": {
+                      "type": "integer",
+                      "description": "Single probe request timeout in seconds."
+                    },
+                    "success_threshold": {
+                      "type": "integer",
+                      "description": "Consecutive passing checks required to advance."
+                    },
+                    "failure_threshold": {
+                      "type": "integer",
+                      "description": "Consecutive failing checks that trigger automatic abort."
+                    },
+                    "max_p99_latency_ms": {
+                      "type": "integer",
+                      "description": "Upper bound on p99 latency in milliseconds."
+                    },
+                    "max_error_rate_pct": {
+                      "type": "number",
+                      "description": "Upper bound on 5xx error percentage."
+                    }
+                  }
+                }
+              },
+              "rollback_policy": {
+                "type": "object",
+                "description": "Automated rollback triggers and state restoration rules.",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Enable automated rollback on probe or SLO breach."
+                  },
+                  "preserve_canary_logs": {
+                    "type": "boolean",
+                    "description": "Retain failed canary diagnostic traces before teardown."
+                  },
+                  "drain_timeout_seconds": {
+                    "type": "integer",
+                    "description": "Graceful connection drain period during rollback."
+                  },
+                  "revert_schema_migrations": {
+                    "type": "boolean",
+                    "description": "Run reversible down-migrations when compatible."
+                  },
+                  "notify_channels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["incident_pager", "release_chat", "sre_digest", "change_log", "status_page"]
+                    },
+                    "description": "Notification targets alerted upon rollback."
+                  }
+                }
+              },
+              "compute_overrides": {
+                "type": "object",
+                "description": "Per-deployment compute, autoscaling, and placement overrides.",
+                "properties": {
+                  "min_replicas": {
+                    "type": "integer",
+                    "description": "Minimum active replica count per region."
+                  },
+                  "max_replicas": {
+                    "type": "integer",
+                    "description": "Maximum autoscaled replica count per region."
+                  },
+                  "cpu_millicores": {
+                    "type": "integer",
+                    "description": "Requested CPU allocation in millicores."
+                  },
+                  "memory_mib": {
+                    "type": "integer",
+                    "description": "Requested memory allocation in MiB."
+                  },
+                  "target_cpu_utilization_pct": {
+                    "type": "integer",
+                    "description": "Horizontal autoscaler CPU target percentage."
+                  },
+                  "topology_spread": {
+                    "type": "string",
+                    "enum": ["zone_balanced", "node_anti_affinity", "rack_spread", "best_effort"],
+                    "description": "Pod placement spread constraint across failure domains."
+                  },
+                  "priority_class": {
+                    "type": "string",
+                    "enum": ["critical_tier0", "standard_tier1", "batch_tier2", "preemptible_tier3"],
+                    "description": "Cluster scheduler preemption priority class."
+                  }
+                }
+              },
+              "network_routing": {
+                "type": "object",
+                "description": "Ingress, mTLS, circuit breaker, and regional failover settings.",
+                "properties": {
+                  "ingress_class": {
+                    "type": "string",
+                    "enum": ["public_edge", "internal_mesh", "partner_gateway", "private_link"],
+                    "description": "Ingress gateway tier exposing the service."
+                  },
+                  "mtls_mode": {
+                    "type": "string",
+                    "enum": ["strict", "permissive", "disabled"],
+                    "description": "Service-mesh mutual TLS enforcement mode."
+                  },
+                  "circuit_breaker_max_pending": {
+                    "type": "integer",
+                    "description": "Maximum queued upstream requests before shedding load."
+                  },
+                  "retry_attempts": {
+                    "type": "integer",
+                    "description": "Idempotent upstream retry count on transient transport errors."
+                  },
+                  "failover_regions": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Ordered backup regions for automatic traffic evacuation."
+                  }
+                }
+              },
+              "compliance_attestations": {
+                "type": "object",
+                "description": "Change-management and supply-chain verification metadata.",
+                "properties": {
+                  "change_ticket_id": {
+                    "type": "string",
+                    "description": "Approved change-control ticket identifier."
+                  },
+                  "require_sbom_signature": {
+                    "type": "boolean",
+                    "description": "Verify signed SBOM provenance before rollout begins."
+                  },
+                  "require_cve_gate": {
+                    "type": "boolean",
+                    "description": "Block deployment when critical vulnerabilities are present."
+                  },
+                  "maintenance_window_override": {
+                    "type": "boolean",
+                    "description": "Allow emergency deployment outside scheduled release windows."
+                  },
+                  "approver_groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["service_owners", "platform_sre", "security_review", "release_managers"]
+                    },
+                    "description": "Required sign-off groups for production promotion."
+                  }
+                }
+              },
+              "feature_flags": {
+                "type": "array",
+                "description": "Runtime feature flag toggles synchronized with the release.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "flag_name": {
+                      "type": "string",
+                      "description": "Feature flag identifier."
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Desired boolean flag state."
+                    },
+                    "cohort_pct": {
+                      "type": "integer",
+                      "description": "Percentage of eligible traffic receiving the flag."
+                    }
+                  }
+                }
+              },
+              "observability_hooks": {
+                "type": "object",
+                "description": "Tracing, log sampling, and release annotation settings emitted during deployment.",
+                "properties": {
+                  "emit_deploy_marker": {
+                    "type": "boolean",
+                    "description": "Publish release version markers to metrics and APM dashboards."
+                  },
+                  "trace_sample_rate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Temporary distributed trace sampling ratio during canary bake."
+                  },
+                  "log_level_override": {
+                    "type": "string",
+                    "enum": ["inherit", "error", "warn", "info", "debug"],
+                    "description": "Structured log verbosity override applied to canary pods."
+                  },
+                  "dashboard_tags": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Key-value labels attached to deployment telemetry events."
+                  },
+                  "slo_burn_windows": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["5m", "15m", "1h", "6h", "24h"]
+                    },
+                    "description": "Multi-window error-budget burn intervals monitored during rollout."
+                  },
+                  "capture_heap_profile": {
+                    "type": "boolean",
+                    "description": "Collect continuous memory allocation snapshots from canary pods."
+                  },
+                  "alert_routing_tier": {
+                    "type": "string",
+                    "enum": ["tier0_oncall", "tier1_platform", "tier2_service_owner", "tier3_async_digest"],
+                    "description": "Escalation target routing tier when deployment SLO alerts fire."
+                  },
+                  "synthetic_canary_regions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["us-east-1", "us-west-2", "eu-central-1", "eu-west-1", "ap-southeast-1", "ap-northeast-1"]
+                    },
+                    "description": "Geographic probe vantage points executing post-deploy verification traffic."
+                  },
+                  "metric_export_sink": {
+                    "type": "string",
+                    "enum": ["prometheus_remote", "otlp_grpc", "cloud_monitoring", "datadog_intake", "stdout_structured"],
+                    "description": "Primary telemetry sink receiving deployment health and latency series."
+                  },
+                  "retention_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365,
+                    "description": "Retention window in days for deployment trace and metric artifacts."
+                  }
+                }
+              },
+              "dry_run": {
+                "type": "boolean",
+                "default": false,
+                "description": "Validate deployment plan and SLO gates without mutating cluster state."
+              }
+            },
+            "required": ["service_name", "environment", "artifact_digest"]
+          }
+        },
+        {
+          "name": "fetch_record",
+          "description": "",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "resource_id": {
+                "type": "string",
+                "description": "Infrastructure resource identifier."
+              },
+              "region": {
+                "type": "string",
+                "description": "Cloud region identifier."
+              }
+            },
+            "required": ["resource_id"]
+          }
+        }
+      ]
+    }
+  }
+}

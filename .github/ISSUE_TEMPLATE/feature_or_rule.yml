@@ -1,0 +1,16 @@
+name: Feature or Diagnostic Rule Request
+description: Request a new MCP input format, budget metric, or MTB diagnostic rule
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: feature_details
+    attributes:
+      label: Feature or rule proposal
+      description: Describe the MCP schema pattern, threshold, or output format you need.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Sanitized example MCP JSON payload (optional)
+      render: json
