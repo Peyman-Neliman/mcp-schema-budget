@@ -61,6 +61,8 @@ class BudgetThresholds:
     strict: bool = False
     top: int | None = None
     disabled_rules: frozenset[str] = frozenset()
+    max_skills_per_connector: int = 10
+    max_skill_tokens: int = 1500
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,23 @@ class ToolMetrics:
     max_param_desc_chars: int
     verbose_param_count: int
     has_description: bool
+    status: str = "OK"
+    has_object_schema: bool = False
+    param_names: tuple[str, ...] = ()
+    required_param_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SkillGroupMetrics:
+    """Token and count metrics for auto-injected connector or plugin skills."""
+
+    connector: str
+    source_path: str
+    skill_count: int
+    tokens: int
+    json_bytes: int
+    char_count: int
+    disabled: bool = False
     status: str = "OK"
 
 
@@ -99,7 +118,7 @@ class ServerConfigOverhead:
 
 @dataclass(frozen=True)
 class ParsedSource:
-    """Parsed tools and/or static server configs extracted from one JSON file."""
+    """Parsed tools, static server configs, and/or connector skills from one JSON file."""
 
     path: str
     format_kind: str
@@ -107,6 +126,7 @@ class ParsedSource:
     tools: tuple[ToolMetrics, ...] = ()
     server_configs: tuple[ServerConfigOverhead, ...] = ()
     server_names: tuple[str, ...] = ()
+    skill_groups: tuple[SkillGroupMetrics, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -127,7 +147,7 @@ class Finding:
             self.severity.rank,
             self.rule_id,
             self.path.lower(),
-            (self.tool_name or "").lower(),
+            (self.tool_name or self.server_name or "").lower(),
             self.message.lower(),
         )
 
@@ -150,6 +170,8 @@ class AuditReport:
     total_chars: int
     servers_count: int
     context_share_pct: float
+    skill_groups: tuple[SkillGroupMetrics, ...] = ()
+    total_skill_tokens: int = 0
 
     @property
     def error_count(self) -> int:

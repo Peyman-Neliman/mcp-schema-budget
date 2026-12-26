@@ -5,7 +5,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/blob/main/pyproject.toml)
 
-**Offline, read-only CLI auditing MCP `tools/list` JSON and server configs for tool-schema token bloat, verbose descriptions, and context budget thresholds.**
+**Offline, read-only CLI auditing MCP `tools/list` JSON, server configs, and connector skill manifests for token bloat, unbounded retrieval schemas, and context budget thresholds.**
 
 ![mcp-schema-budget terminal demo](https://raw.githubusercontent.com/Peyman-Neliman/mcp-schema-budget/main/examples/demo.gif)
 
@@ -13,13 +13,14 @@
 
 ## Why mcp-schema-budget?
 
-Every enabled Model Context Protocol (MCP) server injects its full `tools/list` JSON schemas into the LLM system prompt on **every single turn**:
+Every enabled Model Context Protocol (MCP) server and connector injects its `tools/list` JSON schemas—and often dozens of auto-injected connector or plugin skills—into the LLM system prompt on **every single turn**:
 
 - A handful of monolithic "mega-tools" with 15+ parameters, deep JSON Schema nesting, and prose-length descriptions can silently burn **4,000–25,000+ tokens** before the user types a single word.
-- Duplicate tool names across servers degrade tool-selection reliability, while missing descriptions leave models guessing.
+- Connectors and plugins auto-injecting 20–90 skills can silently add **1,500–3,000+ tokens** per session even when individual tools look lean.
+- Unbounded bulk-retrieval tools (`list_*`, `search_*`, `query_*`, `export_*`) missing `limit`/`page_size`/`cursor` parameters invite runaway response payloads, while duplicate tool names degrade model tool-selection reliability.
 - CI pipelines rarely enforce token budgets on MCP tool definitions until latency and context-window costs spike in production.
 
-`mcp-schema-budget` audits MCP JSON exports and `mcpServers` configs **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
+`mcp-schema-budget` audits MCP JSON exports, `mcpServers` configs, and connector skill manifests **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
 
 ---
 
@@ -45,6 +46,9 @@ mcp-schema-budget audit examples/lean_tools.json
 # Enforce a strict 600-token total budget across a multi-server catalog
 mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 
+# Audit auto-injected connector skills and unbounded bulk-retrieval schemas strictly
+mcp-schema-budget audit examples/connector_skills.json --strict
+
 # Audit multiple files (including mcpServers config JSON) and show only the top 5 heaviest tools
 mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json --top 5
 
@@ -52,18 +56,19 @@ mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json 
 mcp-schema-budget audit examples/bloated_tools.json --format json
 mcp-schema-budget audit examples/bloated_tools.json --format sarif --strict
 
-# List all built-in diagnostic rules (MTB001-MTB006)
+# List all built-in diagnostic rules (MTB001-MTB008)
 mcp-schema-budget rules
 ```
 
-### Supported Input Formats (UTF-8 BOM Safe)
+### Supported Input Formats (UTF-8 BOM Safe, 5 MiB Bounded Read)
 
 | Format | JSON Structure | What Is Audited |
 | :--- | :--- | :--- |
-| Raw `tools/list` | `{"tools": [...]}` | Every tool's tokens, bytes, chars, parameters, nesting depth, and descriptions |
+| Raw `tools/list` | `{"tools": [...]}` | Every tool's tokens, bytes, chars, parameters, nesting depth, descriptions, and pagination bounds |
 | JSON-RPC 2.0 envelope | `{"jsonrpc": "2.0", "result": {"tools": [...]}}` | Unwraps `result.tools` automatically |
-| Multi-server catalog | `{"servers": {"name": {"tools": [...]}}}` | Per-server breakdown + cross-server duplicate tool name detection |
-| MCP server config | `{"mcpServers": {"name": {...}}}` | Server count + sanitized static registration & config overhead (never prints secrets) |
+| Multi-server catalog | `{"servers": {"name": {"tools": [...], "skills": [...]}}}` | Per-server breakdown, cross-server duplicates, and optional nested server skills |
+| MCP server config | `{"mcpServers": {"name": {...}}}` | Server count, sanitized static registration overhead, and optional nested skills (never prints secrets) |
+| Connector / plugin skills | `{"connectors": {...}}`, `{"plugins": {...}}`, `{"skills": [...]}` | Per-connector skill count, token overhead, disabled status, and combined skill token caps |
 
 ### Exit Codes
 
@@ -87,16 +92,16 @@ mcp-schema-budget audit examples/lean_tools.json
 
 <!-- verify-cli: audit examples/lean_tools.json -->
 ```text
-mcp-schema-budget v0.1.1 | files=1 | servers=1 | tools=3 | tokens=276/4,000 (0.22% of 128k ctx)
+mcp-schema-budget v0.2.0 | files=1 | servers=1 | tools=3 | tokens=296/4,000 (0.23% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL            SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
 read_file       workspace     100       3      1    395  OK
 search_code     workspace      99       3      1    402  OK
-list_directory  workspace      77       2      1    325  OK
+list_directory  workspace      97       3      1    411  OK
 ------------------------------------------------------------------------------
-TOTAL           1 server      276       8      1  1,122  PASS
-PASS: Within budget (276/4,000 tokens, 0.22% of 128k ctx); 0 error(s), 0 warning(s).
+TOTAL           1 server      296       9      1  1,208  PASS
+PASS: Within budget (296/4,000 tokens, 0.23% of 128k ctx); 0 error(s), 0 warning(s).
 ```
 
 ### 2. Bloated Multi-Server Catalog (`OVER_BUDGET`, `exit 1`)
@@ -107,7 +112,7 @@ mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 
 <!-- verify-cli: audit examples/bloated_tools.json --max-total-tokens 600 -->
 ```text
-mcp-schema-budget v0.1.1 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
+mcp-schema-budget v0.2.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL                      SERVER     TOKENS  PARAMS  DEPTH   BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -131,7 +136,40 @@ WARNING   MTB005  fetch_record              Missing tool description.
 OVER_BUDGET: 4,084/600 tokens (3.19% of 128k ctx) | 3 error(s), 4 warning(s).
 ```
 
-### 3. Built-In Diagnostic Rules (`rules`)
+### 3. Connector Skill Bloat & Unbounded Bulk Retrieval (`FAIL (strict)`, `exit 1`)
+
+```powershell
+mcp-schema-budget audit examples/connector_skills.json --strict
+```
+
+<!-- verify-cli: audit examples/connector_skills.json --strict -->
+```text
+mcp-schema-budget v0.2.0 | files=1 | servers=1 | tools=2 | skills=36 | tokens=1,746/4,000 (1.36% of 128k ctx)
+------------------------------------------------------------------------------
+TOOL              SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
+------------------------------------------------------------------------------
+search_tickets    helpdesk      102       3      1    456  OK
+list_all_tickets  helpdesk       66       2      1    285  WARN
+------------------------------------------------------------------------------
+TOTAL             1 server    1,746       5      1  8,510  WARN
+
+------------------------------------------------------------------------------
+CONNECTOR        SKILLS  TOKENS  BYTES  STATUS
+------------------------------------------------------------------------------
+workspace_suite      21   1,511  7,252  WARN
+calendar_plugin       3      67    283  OK
+legacy_sync          12       0    234  DISABLED
+------------------------------------------------------------------------------
+
+SEVERITY  RULE    TARGET            MESSAGE
+----------------------------------------------------------------------------------------------------------------
+WARNING   MTB007  workspace_suite   Connector 'workspace_suite' auto-injects bloated skills (21 skills > 10, 1,511 tokens > 1,500).
+WARNING   MTB008  list_all_tickets  Unbounded bulk-retrieval tool schema has no limit or pagination parameter.
+----------------------------------------------------------------------------------------------------------------
+FAIL (strict): 1,746/4,000 tokens (1.36% of 128k ctx) | 0 error(s), 2 warning(s).
+```
+
+### 4. Built-In Diagnostic Rules (`rules`)
 
 ```powershell
 mcp-schema-budget rules
@@ -147,6 +185,8 @@ MTB003  WARNING   verbosity   Verbose tool or parameter description
 MTB004  WARNING   complexity  Excessive parameters or deeply nested JSON schema
 MTB005  WARNING   hygiene     Duplicate tool name or missing description
 MTB006  WARNING   context     High context-window share consumed by tool schemas
+MTB007  WARNING   skills      Auto-injected connector or plugin skills exceed budget
+MTB008  WARNING   payload     Unbounded bulk-retrieval tool schema missing limit parameter
 ```
 
 ---
@@ -155,12 +195,14 @@ MTB006  WARNING   context     High context-window share consumed by tool schemas
 
 | Rule | Default Severity | Threshold Flag(s) | Default | What It Checks |
 | :---: | :---: | :--- | :---: | :--- |
-| `MTB001` | `ERROR` | `--max-total-tokens` | `4000` | Combined estimated tokens across all audited tools and active server configs |
+| `MTB001` | `ERROR` | `--max-total-tokens` | `4000` | Combined estimated tokens across all audited tools, server configs, and connector skills |
 | `MTB002` | `ERROR` | `--max-tool-tokens` | `500` | Single tool definition exceeding per-tool token cap |
 | `MTB003` | `WARNING` | `--max-desc-chars` | `300` | Verbose tool or parameter descriptions exceeding character cap |
 | `MTB004` | `WARNING` | `--max-params`, `--max-depth` | `12`, `4` | Excessive top-level parameters or deeply nested JSON Schema |
 | `MTB005` | `WARNING` | — | — | Duplicate tool names across servers/files or missing descriptions |
 | `MTB006` | `WARNING` | `--context-window`, `--max-context-pct` | `128000`, `5.0%` | High share of the target context window consumed by tool schemas |
+| `MTB007` | `WARNING` | `--max-skills-per-connector`, `--max-skill-tokens` | `10`, `1500` | Auto-injected connector/plugin skills exceeding count or token caps (individually or combined) |
+| `MTB008` | `WARNING` | — | — | Bulk-retrieval tool schemas (`list_*`, `search_*`, `query_*`, `export_*`, etc.) missing limit or pagination parameters |
 
 ---
 
@@ -187,7 +229,8 @@ Because it requires zero external tokenizer files or API calls, estimates are 10
 ## Roadmap to `v1.0.0`
 
 - **`v0.1.0`:** Core `audit`, `rules`, and `version` CLI; raw `tools/list`, JSON-RPC 2.0, multi-server catalog, and `mcpServers` config support; deterministic offline estimator; `MTB001`–`MTB006`; `table`/`json`/`sarif` outputs.
-- **`v0.2.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
+- **`v0.2.0`:** Connector/plugin skill token budget auditing (`MTB007`), unbounded bulk-retrieval payload auditing (`MTB008`), bounded 5 MiB reads, and UTF-16 BOM guidance.
+- **`v0.3.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
 - **`v0.5.0`:** Optional config file (`mcp-schema-budget.toml`) for per-server budgets, allowlists, and custom provider framing profiles.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON contract and long-term SemVer guarantee.
 

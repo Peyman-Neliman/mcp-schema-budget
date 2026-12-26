@@ -1,0 +1,192 @@
+{
+  "servers": {
+    "helpdesk": {
+      "tools": [
+        {
+          "name": "search_tickets",
+          "description": "Search support tickets matching a keyword and status filter.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Keyword phrase to match against ticket titles."
+              },
+              "status": {
+                "type": "string",
+                "enum": ["open", "pending", "closed"],
+                "description": "Optional ticket lifecycle status."
+              },
+              "max_results": {
+                "type": "integer",
+                "description": "Maximum matching tickets to return."
+              }
+            },
+            "required": ["query"]
+          }
+        },
+        {
+          "name": "list_all_tickets",
+          "description": "List support tickets filtered by status or assignee.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "description": "Ticket lifecycle status filter."
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Support agent handle."
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "connectors": {
+    "workspace_suite": {
+      "skills": [
+        {
+          "name": "draft_executive_brief",
+          "description": "Assemble a structured executive briefing from recent workspace documents, notes, and milestone trackers.",
+          "prompt": "Collect project updates across active folders, group accomplishments and blockers by owner, summarize schedule variance in plain bullets, verify citation links, and present next-week milestones with concrete dates and owners."
+        },
+        {
+          "name": "triage_inbox_threads",
+          "description": "Classify unread workspace messages by urgency, customer tier, and required follow-up owner.",
+          "prompt": "Scan unread conversation threads, separate urgent escalations from routine status notifications, propose brief replies for straightforward questions, flag SLA risks, and produce a prioritized action queue for the user."
+        },
+        {
+          "name": "summarize_meeting_notes",
+          "description": "Extract decisions, risks, open questions, and dated action items from meeting transcripts.",
+          "prompt": "Read the meeting transcript carefully, isolate explicit commitments with named owners and target dates, separate agreed decisions from deferred topics, and draft a concise recap ready to share with attendees."
+        },
+        {
+          "name": "audit_doc_permissions",
+          "description": "Inspect document sharing settings and highlight externally visible or overly broad workspace links.",
+          "prompt": "Review folder and file sharing scopes, list items accessible outside the core team, identify stale guest permissions, and recommend least-privilege updates grouped by folder sensitivity."
+        },
+        {
+          "name": "prepare_quarterly_review",
+          "description": "Compile quarterly KPI snapshots, roadmap progress, and staffing highlights across team docs.",
+          "prompt": "Gather quarterly goal scorecards, compare planned versus delivered milestones, highlight customer impact metrics, call out top operational bottlenecks, and format a slide-ready outline for leadership review."
+        },
+        {
+          "name": "reconcile_project_milestones",
+          "description": "Cross-check roadmap tracker dates against engineering sprint boards and release checklists.",
+          "prompt": "Compare milestone target dates across tracker sheets and sprint boards, surface mismatched owners or slipped dependencies, categorize schedule drift severity, and generate a clean discrepancy table."
+        },
+        {
+          "name": "draft_customer_followup",
+          "description": "Compose a tailored customer follow-up summary after onboarding calls or renewal discussions.",
+          "prompt": "Review call notes and open support tickets for the account, confirm mutually agreed deliverables and timelines, verify technical answers before including them, and draft a crisp follow-up message."
+        },
+        {
+          "name": "normalize_sheet_schema",
+          "description": "Detect inconsistent column headers, date formats, and missing keys across reporting spreadsheets.",
+          "prompt": "Inspect sheet headers and sample rows, identify duplicate or non-standard column names, flag mixed date or currency encodings, and propose a clean canonical schema mapping without altering source rows."
+        },
+        {
+          "name": "track_vendor_renewals",
+          "description": "Monitor upcoming software vendor renewals, notice windows, and seat utilization notes.",
+          "prompt": "Extract contract renewal dates and cancellation notice deadlines from procurement folders, highlight agreements renewing within ninety days, compare active seats against licensed tiers, and list owners."
+        },
+        {
+          "name": "generate_onboarding_checklist",
+          "description": "Build a role-specific first-month onboarding checklist from internal engineering handbooks.",
+          "prompt": "Select onboarding guides relevant to the new hire role, organize setup tasks by week one through week four, link starter repositories and team channels, and mark required security orientation steps."
+        },
+        {
+          "name": "review_release_readiness",
+          "description": "Verify changelog notes, migration guides, and rollback steps ahead of scheduled launches.",
+          "prompt": "Check release checklists for completed QA sign-off, documentation updates, support runbooks, and rollback procedures; list missing gates clearly before recommending go-live approval."
+        },
+        {
+          "name": "compile_incident_postmortem",
+          "description": "Structure incident timelines, contributing factors, and preventive follow-ups from chat logs.",
+          "prompt": "Reconstruct a chronological UTC incident timeline from channel messages and alerts, separate root causes from detection delays, avoid blame, and capture concrete follow-up tasks with priority labels."
+        },
+        {
+          "name": "clean_stale_drafts",
+          "description": "Identify outdated draft proposals and unmaintained RFC documents for archival review.",
+          "prompt": "Scan draft folders for documents untouched for more than six months, group them by owning team, summarize each draft in one line, and produce an archival confirmation list."
+        },
+        {
+          "name": "synthesize_feedback_themes",
+          "description": "Cluster customer feedback notes into recurring product themes with supporting quotes.",
+          "prompt": "Group qualitative user feedback entries into clear feature and usability themes, tally mention frequency per segment, attach brief anonymized quotes, and highlight top quick wins."
+        },
+        {
+          "name": "draft_status_newsletter",
+          "description": "Compile a weekly internal engineering status digest from closed tickets and release tags.",
+          "prompt": "Collect shipped pull requests, resolved customer incidents, and upcoming maintenance windows; arrange them into a brief Friday engineering newsletter with clear section headings."
+        },
+        {
+          "name": "compare_contract_redlines",
+          "description": "Summarize clause differences between standard commercial terms and vendor markups.",
+          "prompt": "Compare uploaded contract drafts against standard fallback clauses, highlight liability, indemnity, and renewal changes in a concise table, and flag items needing legal counsel review."
+        },
+        {
+          "name": "validate_kpi_definitions",
+          "description": "Verify metric calculation formulas across slide decks, dashboards, and executive memos.",
+          "prompt": "Cross-check revenue, retention, and latency definitions across referenced docs, surface conflicting denominators or date windows, and list exact reconciliation questions for analytics owners."
+        },
+        {
+          "name": "plan_sprint_capacity",
+          "description": "Estimate upcoming sprint capacity using team PTO schedules and carryover story points.",
+          "prompt": "Review team availability notes, subtract planned holidays and on-call rotations from baseline velocity, highlight overloaded assignees, and propose a balanced sprint commitment."
+        },
+        {
+          "name": "summarize_design_critique",
+          "description": "Organize design review comments into blocking usability issues and optional polish ideas.",
+          "prompt": "Group review comments by screen and user flow, separate accessibility or functional blockers from visual suggestions, and link each open question to the responsible designer."
+        },
+        {
+          "name": "audit_runbook_freshness",
+          "description": "Flag operational runbooks with outdated dashboard links, owners, or deprecated commands.",
+          "prompt": "Inspect on-call playbooks for stale modification dates, missing escalation contacts, and retired CLI flags, then produce a prioritized maintenance checklist for service owners."
+        },
+        {
+          "name": "prepare_interview_debrief",
+          "description": "Consolidate structured candidate rubric notes ahead of hiring panel calibration meetings.",
+          "prompt": "Summarize competency ratings and concrete evidence from each interviewer scorecard, highlight areas needing follow-up discussion, and present a neutral panel debrief outline."
+        }
+      ]
+    },
+    "calendar_plugin": {
+      "skills": [
+        {
+          "name": "find_open_slots",
+          "description": "Find mutual availability across attendee calendars."
+        },
+        {
+          "name": "agenda_preview",
+          "description": "Summarize today's scheduled meetings and prep links."
+        },
+        {
+          "name": "hold_focus_time",
+          "description": "Suggest uninterrupted deep-work blocks for the week."
+        }
+      ]
+    },
+    "legacy_sync": {
+      "disabled": true,
+      "skills": [
+        "legacy_sync_contacts",
+        "legacy_sync_deals",
+        "legacy_sync_notes",
+        "legacy_sync_tasks",
+        "legacy_sync_files",
+        "legacy_sync_events",
+        "legacy_sync_alerts",
+        "legacy_sync_reports",
+        "legacy_sync_tags",
+        "legacy_sync_users",
+        "legacy_sync_groups",
+        "legacy_sync_logs"
+      ]
+    }
+  }
+}

@@ -1,7 +1,8 @@
-"""Audit rule engine evaluating MTB001-MTB006 across parsed MCP files."""
+"""Audit rule engine evaluating MTB001-MTB008 across parsed MCP files."""
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
@@ -15,12 +16,133 @@ from mcp_schema_budget.models import (
     ParsedSource,
     ServerConfigOverhead,
     Severity,
+    SkillGroupMetrics,
     ToolMetrics,
 )
 from mcp_schema_budget.parser import parse_mcp_file
 from mcp_schema_budget.redactor import redact_text
 from mcp_schema_budget.rules import RULES_BY_ID
 from mcp_schema_budget.tokenizer import ESTIMATOR_ID
+
+_CAMEL_BOUNDARY_1 = re.compile(r"([a-z0-9])([A-Z])")
+_CAMEL_BOUNDARY_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]+")
+_NAMESPACE_SEP_RE = re.compile(r"(?:::|__|[:/.])")
+
+_BULK_VERBS = frozenset({"list", "search", "query", "find", "export", "dump", "scan"})
+_COLLECTIVE_FETCH_TARGETS = frozenset(
+    {
+        "all",
+        "batch",
+        "bulk",
+        "collection",
+        "data",
+        "feed",
+        "history",
+        "inbox",
+        "list",
+        "log",
+        "logs",
+        "metrics",
+        "queue",
+        "results",
+        "stream",
+        "timeline",
+        "traces",
+    }
+)
+_BOUNDING_EXACT_PARAMS = frozenset(
+    {
+        "limit",
+        "per_page",
+        "cursor",
+        "offset",
+        "top_k",
+        "topk",
+        "count",
+        "size",
+        "first",
+        "last",
+        "head",
+        "tail",
+        "take",
+        "skip",
+        "window",
+        "budget",
+        "page",
+        "pages",
+        "pagination",
+        "paging",
+        "paginate",
+        "next_token",
+        "continuation_token",
+    }
+)
+_BOUNDING_SUFFIXES = ("_limit", "_cursor", "_offset", "_count", "_size", "_budget", "_window")
+_SINGLE_ID_EXACT = frozenset({"id", "uuid", "guid"})
+
+
+def _tokenize_identifier(name: str) -> list[str]:
+    step1 = _CAMEL_BOUNDARY_1.sub(r"\1_\2", name)
+    step2 = _CAMEL_BOUNDARY_2.sub(r"\1_\2", step1)
+    return [tok.lower() for tok in _NON_ALNUM_RE.split(step2) if tok]
+
+
+def _is_bounding_param(param_name: str) -> bool:
+    tokens = _tokenize_identifier(param_name)
+    if not tokens:
+        return False
+    norm = "_".join(tokens)
+    return (
+        norm in _BOUNDING_EXACT_PARAMS
+        or norm.startswith("max_")
+        or norm.startswith("page")
+        or norm.endswith(_BOUNDING_SUFFIXES)
+    )
+
+
+def _has_single_entity_id(required_params: tuple[str, ...]) -> bool:
+    for param in required_params:
+        norm = "_".join(_tokenize_identifier(param))
+        if norm in _SINGLE_ID_EXACT or norm.endswith("_id"):
+            return True
+    return False
+
+
+def _is_bulk_retrieval_name(name: str, required_params: tuple[str, ...]) -> bool:
+    segments = [seg for seg in _NAMESPACE_SEP_RE.split(name) if seg]
+    candidates = [name]
+    if len(segments) > 1:
+        candidates.append(segments[-1])
+
+    for candidate in candidates:
+        tokens = _tokenize_identifier(candidate)
+        if not tokens:
+            continue
+        first = tokens[0]
+        if first in _BULK_VERBS:
+            return True
+        if first == "get" and len(tokens) >= 2 and tokens[1] == "all":
+            return True
+        if first == "fetch":
+            if len(tokens) == 1:
+                return True
+            rest = tokens[1:]
+            last = rest[-1]
+            is_plural = last.endswith("s") and not last.endswith(("ss", "us", "is"))
+            if "all" in rest or last in _COLLECTIVE_FETCH_TARGETS or is_plural:
+                return True
+            if not _has_single_entity_id(required_params):
+                return True
+    return False
+
+
+def _is_unbounded_bulk_retrieval_tool(tool: ToolMetrics) -> bool:
+    if not tool.has_object_schema:
+        return False
+    if not _is_bulk_retrieval_name(tool.name, tool.required_param_names):
+        return False
+    return not any(_is_bounding_param(param) for param in tool.param_names)
 
 
 def _is_enabled(rule_id: str, thresholds: BudgetThresholds) -> bool:
@@ -33,16 +155,18 @@ def audit_sources(
     thresholds: BudgetThresholds | None = None,
     tool_version: str = __version__,
 ) -> AuditReport:
-    """Evaluate MTB001-MTB006 over pre-parsed MCP sources and build an AuditReport."""
+    """Evaluate MTB001-MTB008 over pre-parsed MCP sources and build an AuditReport."""
     th = thresholds or BudgetThresholds()
 
     raw_tools: list[ToolMetrics] = []
     server_configs: list[ServerConfigOverhead] = []
+    raw_skill_groups: list[SkillGroupMetrics] = []
     all_servers: list[str] = []
 
     for src in sources:
         raw_tools.extend(src.tools)
         server_configs.extend(src.server_configs)
+        raw_skill_groups.extend(src.skill_groups)
         all_servers.extend(src.server_names)
 
     findings: list[Finding] = []
@@ -140,6 +264,24 @@ def audit_sources(
             )
             _record_tool_sev(idx, spec.default_severity)
 
+        if _is_enabled("MTB008", th) and _is_unbounded_bulk_retrieval_tool(tool):
+            spec = RULES_BY_ID["MTB008"]
+            findings.append(
+                Finding(
+                    rule_id="MTB008",
+                    severity=spec.default_severity,
+                    message=(
+                        "Unbounded bulk-retrieval tool schema has no limit or pagination parameter."
+                    ),
+                    path=tool.source_path,
+                    tool_name=tool.name,
+                    server_name=tool.server,
+                    remediation=spec.remediation,
+                    evidence=f"params={tool.param_count}",
+                )
+            )
+            _record_tool_sev(idx, spec.default_severity)
+
     # Cross-tool / cross-server duplicate tool names (MTB005)
     if _is_enabled("MTB005", th):
         spec = RULES_BY_ID["MTB005"]
@@ -183,19 +325,94 @@ def audit_sources(
 
     scored_tools.sort(key=lambda t: (-t.tokens, t.name.lower(), t.server.lower(), t.source_path))
 
+    # Connector/plugin auto-injected skill budget evaluation (MTB007)
+    scored_skill_groups: list[SkillGroupMetrics] = []
+    any_single_connector_over_tokens = False
+    active_skill_groups = 0
+    for grp in raw_skill_groups:
+        if grp.disabled:
+            scored_skill_groups.append(replace(grp, status="DISABLED"))
+            continue
+        active_skill_groups += 1
+        over_count = grp.skill_count > th.max_skills_per_connector
+        over_tokens = grp.tokens > th.max_skill_tokens
+        if _is_enabled("MTB007", th) and (over_count or over_tokens):
+            spec = RULES_BY_ID["MTB007"]
+            parts = []
+            if over_count:
+                parts.append(f"{grp.skill_count:,} skills > {th.max_skills_per_connector:,}")
+            if over_tokens:
+                parts.append(f"{grp.tokens:,} tokens > {th.max_skill_tokens:,}")
+                any_single_connector_over_tokens = True
+            detail = ", ".join(parts)
+            findings.append(
+                Finding(
+                    rule_id="MTB007",
+                    severity=spec.default_severity,
+                    message=redact_text(
+                        f"Connector '{grp.connector}' auto-injects bloated skills ({detail})."
+                    ),
+                    path=grp.source_path,
+                    tool_name=None,
+                    server_name=grp.connector,
+                    remediation=spec.remediation,
+                    evidence=detail,
+                )
+            )
+            scored_skill_groups.append(replace(grp, status="WARN"))
+        else:
+            scored_skill_groups.append(replace(grp, status="OK"))
+
+    scored_skill_groups.sort(
+        key=lambda g: (-g.tokens, -g.skill_count, g.connector.lower(), g.source_path)
+    )
+
     total_tool_tokens = sum(t.tokens for t in scored_tools)
     total_config_tokens = sum(c.tokens for c in server_configs)
-    total_tokens = total_tool_tokens + total_config_tokens
-    total_json_bytes = sum(t.json_bytes for t in scored_tools) + sum(
-        c.json_bytes for c in server_configs
+    total_skill_tokens = sum(g.tokens for g in scored_skill_groups)
+    total_tokens = total_tool_tokens + total_config_tokens + total_skill_tokens
+    total_json_bytes = (
+        sum(t.json_bytes for t in scored_tools)
+        + sum(c.json_bytes for c in server_configs)
+        + sum(g.json_bytes for g in scored_skill_groups)
     )
-    total_chars = sum(t.char_count for t in scored_tools) + sum(
-        c.char_count for c in server_configs
+    total_chars = (
+        sum(t.char_count for t in scored_tools)
+        + sum(c.char_count for c in server_configs)
+        + sum(g.char_count for g in scored_skill_groups)
     )
     servers_count = len(dict.fromkeys(all_servers))
     context_share_pct = round((total_tokens / th.context_window) * 100.0, 2)
 
     primary_path = sources[0].path if sources else "<input>"
+
+    # Combined multi-connector skill token cap (MTB007)
+    if (
+        _is_enabled("MTB007", th)
+        and active_skill_groups > 1
+        and total_skill_tokens > th.max_skill_tokens
+        and not any_single_connector_over_tokens
+    ):
+        spec = RULES_BY_ID["MTB007"]
+        findings.append(
+            Finding(
+                rule_id="MTB007",
+                severity=spec.default_severity,
+                message=(
+                    f"Combined skills across {active_skill_groups} connectors consume "
+                    f"{total_skill_tokens:,} tokens (> {th.max_skill_tokens:,})."
+                ),
+                path=primary_path,
+                tool_name=None,
+                server_name=None,
+                remediation=spec.remediation,
+                evidence=(
+                    f"connectors={active_skill_groups}, "
+                    f"total_skill_tokens={total_skill_tokens}, "
+                    f"max_skill_tokens={th.max_skill_tokens}"
+                ),
+            )
+        )
 
     # Aggregate budget rules: MTB001, MTB006
     if _is_enabled("MTB001", th) and total_tokens > th.max_total_tokens:
@@ -255,6 +472,8 @@ def audit_sources(
         total_chars=total_chars,
         servers_count=servers_count,
         context_share_pct=context_share_pct,
+        skill_groups=tuple(scored_skill_groups),
+        total_skill_tokens=total_skill_tokens,
     )
 
 

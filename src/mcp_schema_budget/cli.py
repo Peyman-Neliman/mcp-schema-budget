@@ -109,6 +109,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Warn via MTB006 when schemas exceed PCT%% of --context-window (default: 5.0).",
     )
     audit_p.add_argument(
+        "--max-skills-per-connector",
+        type=int,
+        default=10,
+        metavar="N",
+        help="Warn via MTB007 when a connector or plugin injects more than N skills (default: 10).",
+    )
+    audit_p.add_argument(
+        "--max-skill-tokens",
+        type=int,
+        default=1500,
+        metavar="N",
+        help=(
+            "Warn via MTB007 when connector/plugin skills exceed N tokens individually or "
+            "combined (default: 1500)."
+        ),
+    )
+    audit_p.add_argument(
         "--format",
         choices=("table", "json", "sarif"),
         default="table",
@@ -117,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit_p.add_argument(
         "--strict",
         action="store_true",
-        help="Treat warning findings (MTB003-MTB006) as failures (exit code 1).",
+        help="Treat warning findings (MTB003-MTB008) as failures (exit code 1).",
     )
     audit_p.add_argument(
         "--top",
@@ -137,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     # rules subcommand
     rules_p = subparsers.add_parser(
         "rules",
-        help="List all built-in diagnostic rules (MTB001-MTB006).",
+        help="List all built-in diagnostic rules (MTB001-MTB008).",
     )
     rules_p.add_argument(
         "--format",
@@ -160,6 +177,8 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         ("--max-params", args.max_params),
         ("--max-depth", args.max_depth),
         ("--context-window", args.context_window),
+        ("--max-skills-per-connector", args.max_skills_per_connector),
+        ("--max-skill-tokens", args.max_skill_tokens),
     )
     for flag, value in positive_int_flags:
         if value < 1:
@@ -198,6 +217,8 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         strict=bool(args.strict),
         top=args.top,
         disabled_rules=frozenset(disabled_rules),
+        max_skills_per_connector=args.max_skills_per_connector,
+        max_skill_tokens=args.max_skill_tokens,
     )
 
 

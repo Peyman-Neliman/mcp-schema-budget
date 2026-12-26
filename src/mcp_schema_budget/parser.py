@@ -1,4 +1,4 @@
-"""Read-only, UTF-8 BOM-safe parsers for MCP tools/list JSON and server configs."""
+"""Read-only, UTF-8 BOM-safe parsers for MCP tools/list JSON, configs, and skills."""
 
 from __future__ import annotations
 
@@ -14,12 +14,13 @@ from mcp_schema_budget.models import (
     InputError,
     ParsedSource,
     ServerConfigOverhead,
+    SkillGroupMetrics,
     ToolMetrics,
 )
 from mcp_schema_budget.redactor import redact_args, redact_path, redact_text
 from mcp_schema_budget.tokenizer import estimate_json_tokens
 
-MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MiB read safety bound
+MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MiB read safety bound
 _MAX_SCHEMA_WALK_DEPTH = 64
 
 
@@ -29,6 +30,9 @@ class _SchemaStats:
     max_depth: int = 0
     max_param_desc_chars: int = 0
     verbose_param_count: int = 0
+    has_object_schema: bool = False
+    param_names: tuple[str, ...] = ()
+    required_param_names: tuple[str, ...] = ()
 
 
 def _display_path(path: Path) -> str:
@@ -119,9 +123,24 @@ def analyze_input_schema(schema: Any, *, max_desc_chars: int) -> _SchemaStats:
     stats = _SchemaStats()
     if not isinstance(schema, dict):
         return stats
+    schema_type = schema.get("type")
     props = schema.get("properties")
     if isinstance(props, dict):
         stats.param_count = len(props)
+        stats.has_object_schema = True
+        stats.param_names = tuple(redact_text(str(k)) for k in props)
+    elif (
+        schema_type == "object"
+        or (isinstance(schema_type, list) and "object" in schema_type)
+        or (schema_type is None and not schema)
+    ):
+        stats.has_object_schema = True
+
+    raw_required = schema.get("required")
+    if isinstance(raw_required, list):
+        stats.required_param_names = tuple(
+            redact_text(str(item)) for item in raw_required if isinstance(item, str)
+        )
     _walk_schema(schema, depth=0, max_desc_chars=max_desc_chars, stats=stats)
     return stats
 
@@ -170,6 +189,9 @@ def _parse_tool_item(
         max_param_desc_chars=schema_stats.max_param_desc_chars,
         verbose_param_count=schema_stats.verbose_param_count,
         has_description=has_description,
+        has_object_schema=schema_stats.has_object_schema,
+        param_names=schema_stats.param_names,
+        required_param_names=schema_stats.required_param_names,
     )
 
 
@@ -194,6 +216,114 @@ def _parse_tools_array(
     ]
 
 
+def _is_entry_disabled(cfg: dict[str, Any]) -> bool:
+    if bool(cfg.get("disabled", False)):
+        return True
+    return cfg.get("enabled") is False
+
+
+def _parse_skill_group(
+    raw_skills: Any,
+    *,
+    connector_name: str,
+    source_path: str,
+    disabled: bool = False,
+) -> SkillGroupMetrics:
+    clean_connector = redact_text(connector_name.strip() or "unnamed")
+    normalized: list[Any] = []
+
+    if isinstance(raw_skills, list):
+        for idx, item in enumerate(raw_skills):
+            if isinstance(item, str):
+                normalized.append(redact_text(item))
+            elif isinstance(item, dict):
+                normalized.append(item)
+            else:
+                raise InputError(
+                    f"Invalid skill entry #{idx + 1} for '{clean_connector}' in {source_path}: "
+                    "expected JSON object or string."
+                )
+    elif isinstance(raw_skills, dict):
+        for raw_key, skill_val in raw_skills.items():
+            clean_key = redact_text(str(raw_key).strip() or "unnamed")
+            if isinstance(skill_val, str):
+                normalized.append({"name": clean_key, "description": redact_text(skill_val)})
+            elif isinstance(skill_val, dict):
+                entry = dict(skill_val)
+                entry.setdefault("name", clean_key)
+                normalized.append(entry)
+            else:
+                raise InputError(
+                    f"Invalid skill entry '{clean_key}' for '{clean_connector}' "
+                    f"in {source_path}: expected JSON object or string."
+                )
+    else:
+        raise InputError(
+            f"Invalid 'skills' field for '{clean_connector}' in {source_path}: "
+            "expected JSON array or object."
+        )
+
+    total_tokens = 0
+    total_bytes = 0
+    total_chars = 0
+    for entry in normalized:
+        est = estimate_json_tokens(entry)
+        total_tokens += est.tokens
+        total_bytes += est.json_bytes
+        total_chars += est.char_count
+
+    return SkillGroupMetrics(
+        connector=clean_connector,
+        source_path=source_path,
+        skill_count=len(normalized),
+        tokens=0 if disabled else total_tokens,
+        json_bytes=total_bytes,
+        char_count=total_chars,
+        disabled=disabled,
+        status="DISABLED" if disabled else "OK",
+    )
+
+
+def _parse_connector_map(
+    raw_map: Any,
+    *,
+    field_name: str,
+    source_path: str,
+) -> list[SkillGroupMetrics]:
+    if not isinstance(raw_map, dict):
+        raise InputError(f"Invalid '{field_name}' field in {source_path}: expected JSON object.")
+
+    singular = field_name[:-1] if field_name.endswith("s") else field_name
+    groups: list[SkillGroupMetrics] = []
+    for raw_name, raw_payload in raw_map.items():
+        clean_name = redact_text(str(raw_name).strip() or "unnamed")
+        if isinstance(raw_payload, list):
+            groups.append(
+                _parse_skill_group(
+                    raw_payload,
+                    connector_name=clean_name,
+                    source_path=source_path,
+                )
+            )
+        elif isinstance(raw_payload, dict):
+            disabled = _is_entry_disabled(raw_payload)
+            raw_skills = raw_payload.get("skills", [])
+            groups.append(
+                _parse_skill_group(
+                    raw_skills,
+                    connector_name=clean_name,
+                    source_path=source_path,
+                    disabled=disabled,
+                )
+            )
+        else:
+            raise InputError(
+                f"Invalid {singular} entry '{clean_name}' in {source_path}: "
+                "expected JSON object or array."
+            )
+    return groups
+
+
 def _parse_server_config_entry(
     raw_name: str,
     raw_cfg: Any,
@@ -206,7 +336,7 @@ def _parse_server_config_entry(
         )
 
     clean_server = redact_text(raw_name.strip() or "unnamed")
-    disabled = bool(raw_cfg.get("disabled", False))
+    disabled = _is_entry_disabled(raw_cfg)
 
     command = raw_cfg.get("command")
     url = raw_cfg.get("url")
@@ -292,9 +422,21 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
         raise InputError(f"Input file {disp} exceeds maximum allowed size ({max_mib} MiB).")
 
     try:
-        raw_bytes = path.read_bytes()
+        with path.open("rb") as fh:
+            raw_bytes = fh.read(MAX_FILE_BYTES + 1)
     except OSError as exc:
         raise InputError(f"Unable to read {disp}: {redact_text(str(exc))}") from exc
+
+    if len(raw_bytes) > MAX_FILE_BYTES:
+        max_mib = MAX_FILE_BYTES // (1024 * 1024)
+        raise InputError(f"Input file {disp} exceeds maximum allowed size ({max_mib} MiB).")
+
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise InputError(
+            f"Invalid UTF-8 encoding in {disp}: detected UTF-16 BOM. "
+            "Re-save or re-export the file as UTF-8 (for example, in PowerShell use "
+            "`Set-Content -Encoding utf8`)."
+        )
 
     has_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
     try:
@@ -314,6 +456,7 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
     tools: list[ToolMetrics] = []
     server_configs: list[ServerConfigOverhead] = []
     server_names: list[str] = []
+    skill_groups: list[SkillGroupMetrics] = []
     kinds_found: list[str] = []
 
     if isinstance(data, list):
@@ -372,7 +515,7 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
             )
             server_names.append(resolved_server)
 
-        # 3. Multi-server catalog: {"servers": {"name": {"tools": [...]}}}
+        # 3. Multi-server catalog: {"servers": {"name": {"tools": [...], "skills": [...]}}}
         if "servers" in data:
             raw_servers = data["servers"]
             if not isinstance(raw_servers, dict):
@@ -390,38 +533,59 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                             thresholds=active_thresholds,
                         )
                     )
-                elif isinstance(srv_payload, dict) and "tools" in srv_payload:
-                    tools.extend(
-                        _parse_tools_array(
-                            srv_payload["tools"],
-                            server_name=clean_srv,
-                            source_path=disp,
-                            thresholds=active_thresholds,
+                elif isinstance(srv_payload, dict):
+                    handled = False
+                    if "tools" in srv_payload:
+                        tools.extend(
+                            _parse_tools_array(
+                                srv_payload["tools"],
+                                server_name=clean_srv,
+                                source_path=disp,
+                                thresholds=active_thresholds,
+                            )
                         )
-                    )
-                elif (
-                    isinstance(srv_payload, dict)
-                    and isinstance(srv_payload.get("result"), dict)
-                    and "tools" in srv_payload["result"]
-                ):
-                    tools.extend(
-                        _parse_tools_array(
-                            srv_payload["result"]["tools"],
-                            server_name=clean_srv,
-                            source_path=disp,
-                            thresholds=active_thresholds,
+                        handled = True
+                    elif (
+                        isinstance(srv_payload.get("result"), dict)
+                        and "tools" in srv_payload["result"]
+                    ):
+                        tools.extend(
+                            _parse_tools_array(
+                                srv_payload["result"]["tools"],
+                                server_name=clean_srv,
+                                source_path=disp,
+                                thresholds=active_thresholds,
+                            )
                         )
-                    )
-                elif isinstance(srv_payload, dict) and (
-                    "command" in srv_payload or "url" in srv_payload
-                ):
-                    server_configs.append(
-                        _parse_server_config_entry(srv_name, srv_payload, source_path=disp)
-                    )
+                        handled = True
+                    elif "command" in srv_payload or "url" in srv_payload:
+                        server_configs.append(
+                            _parse_server_config_entry(srv_name, srv_payload, source_path=disp)
+                        )
+                        handled = True
+
+                    if "skills" in srv_payload:
+                        skill_groups.append(
+                            _parse_skill_group(
+                                srv_payload["skills"],
+                                connector_name=clean_srv,
+                                source_path=disp,
+                                disabled=_is_entry_disabled(srv_payload),
+                            )
+                        )
+                        handled = True
+
+                    if not handled:
+                        raise InputError(
+                            f"Unsupported server entry '{clean_srv}' in {disp}: expected 'tools' "
+                            "array, JSON-RPC 'result.tools', 'skills', or server config "
+                            "('command'/'url')."
+                        )
                 else:
                     raise InputError(
                         f"Unsupported server entry '{clean_srv}' in {disp}: expected 'tools' "
-                        "array, JSON-RPC 'result.tools', or server config ('command'/'url')."
+                        "array, JSON-RPC 'result.tools', 'skills', or server config "
+                        "('command'/'url')."
                     )
 
         # 4. MCP server config JSON: {"mcpServers": {...}}
@@ -434,11 +598,64 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                 cfg_overhead = _parse_server_config_entry(srv_name, srv_cfg, source_path=disp)
                 server_configs.append(cfg_overhead)
                 server_names.append(cfg_overhead.server)
+                if isinstance(srv_cfg, dict) and "skills" in srv_cfg:
+                    skill_groups.append(
+                        _parse_skill_group(
+                            srv_cfg["skills"],
+                            connector_name=cfg_overhead.server,
+                            source_path=disp,
+                            disabled=cfg_overhead.disabled,
+                        )
+                    )
+
+        # 5. Top-level skills array/object: {"skills": [...] | {...}}
+        if "skills" in data:
+            kinds_found.append("skills")
+            top_connector = (
+                data.get("connector")
+                or data.get("plugin")
+                or data.get("server")
+                or data.get("serverName")
+            )
+            resolved_connector = (
+                redact_text(top_connector.strip())
+                if isinstance(top_connector, str) and top_connector.strip()
+                else default_server
+            )
+            skill_groups.append(
+                _parse_skill_group(
+                    data["skills"],
+                    connector_name=resolved_connector,
+                    source_path=disp,
+                    disabled=_is_entry_disabled(data),
+                )
+            )
+
+        # 6. Top-level connectors/plugins maps: {"connectors": {...}} / {"plugins": {...}}
+        if "connectors" in data:
+            kinds_found.append("connectors")
+            skill_groups.extend(
+                _parse_connector_map(
+                    data["connectors"],
+                    field_name="connectors",
+                    source_path=disp,
+                )
+            )
+
+        if "plugins" in data:
+            kinds_found.append("plugins")
+            skill_groups.extend(
+                _parse_connector_map(
+                    data["plugins"],
+                    field_name="plugins",
+                    source_path=disp,
+                )
+            )
 
         if not kinds_found:
             raise InputError(
                 f"Unsupported MCP JSON format in {disp}: expected 'tools', JSON-RPC "
-                "'result.tools', 'servers', or 'mcpServers'."
+                "'result.tools', 'servers', 'mcpServers', 'skills', 'connectors', or 'plugins'."
             )
     else:
         raise InputError(f"Unsupported JSON root type in {disp}: expected object or array.")
@@ -452,4 +669,5 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
         tools=tuple(tools),
         server_configs=tuple(server_configs),
         server_names=unique_servers,
+        skill_groups=tuple(skill_groups),
     )

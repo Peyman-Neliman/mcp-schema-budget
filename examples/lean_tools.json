@@ -58,6 +58,10 @@
           "include_hidden": {
             "type": "boolean",
             "description": "Include dot-prefixed entries."
+          },
+          "max_entries": {
+            "type": "integer",
+            "description": "Maximum directory entries to return."
           }
         },
         "required": ["path"]

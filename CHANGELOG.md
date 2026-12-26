@@ -5,6 +5,17 @@ All notable changes to `mcp-schema-budget` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-27
+
+### Added
+- Rule `MTB007` (`WARNING` default, `FAIL` under `--strict`, category `skills`): detects auto-injected connector/plugin skill bloat exceeding `--max-skills-per-connector` (default `10`) or `--max-skill-tokens` (default `1500`), individually or combined across multiple active connectors, while skipping disabled connectors.
+- Rule `MTB008` (`WARNING` default, `FAIL` under `--strict`, category `payload`): flags unbounded bulk-retrieval tool schemas (`list_*`, `search_*`, `query_*`, `find_*`, `fetch_*`, `get_all_*`, `export_*`, `dump_*`, `scan_*`, including camelCase and namespaced names) whose object `inputSchema` lacks a limit, pagination, or payload-size cap parameter.
+- Read-only parser support for top-level `{"skills": [...]}` manifests, `{"connectors": {...}}` / `{"plugins": {...}}` catalogs, and nested `"skills"` lists inside `servers.<name>` or `mcpServers.<name>`, with additive `skill_groups` and `total_skill_tokens` reporting across `table`, `json`, and `sarif`.
+- Synthetic `examples/connector_skills.json` fixture demonstrating `MTB007` and `MTB008`, plus bounded `max_entries` parameter on `examples/lean_tools.json`'s `list_directory`.
+
+### Changed
+- Tightened read-only parser safety bound to a bounded 5 MiB read (`MAX_FILE_BYTES = 5 MiB`) before full memory load, and added an explicit UTF-16 BOM detection error with a UTF-8 re-encoding hint.
+
 ## [0.1.1] - 2026-12-20
 
 ### Fixed

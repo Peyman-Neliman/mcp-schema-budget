@@ -36,9 +36,14 @@ def _visible_tools(report: AuditReport) -> tuple[ToolMetrics, ...]:
 def render_table(report: AuditReport) -> str:
     """Render a crisp, deterministic ASCII table suitable for terminals and CI logs."""
     ctx_lbl = _fmt_ctx_window(report.thresholds.context_window)
+    skills_segment = (
+        f" | skills={sum(g.skill_count for g in report.skill_groups):,}"
+        if report.skill_groups
+        else ""
+    )
     lines: list[str] = [
         f"mcp-schema-budget v{report.tool_version} | files={len(report.sources)} | "
-        f"servers={report.servers_count} | tools={len(report.tools)} | "
+        f"servers={report.servers_count} | tools={len(report.tools)}{skills_segment} | "
         f"tokens={report.total_tokens:,}/{report.thresholds.max_total_tokens:,} "
         f"({report.context_share_pct:.2f}% of {ctx_lbl} ctx)"
     ]
@@ -113,11 +118,43 @@ def render_table(report: AuditReport) -> str:
             )
         lines.append(cfg_sep)
 
+    if report.skill_groups:
+        if visible or report.server_configs:
+            lines.append("")
+        conn_w = max(len("CONNECTOR"), *(len(g.connector) for g in report.skill_groups))
+        sk_w = max(
+            len("SKILLS"),
+            *(len(f"{g.skill_count:,}") for g in report.skill_groups),
+        )
+        stok_w = max(
+            len("TOKENS"),
+            len(f"{report.total_skill_tokens:,}"),
+            *(len(f"{g.tokens:,}") for g in report.skill_groups),
+        )
+        sbyt_w = max(
+            len("BYTES"),
+            *(len(f"{g.json_bytes:,}") for g in report.skill_groups),
+        )
+        sk_header = (
+            f"{'CONNECTOR':<{conn_w}}  {'SKILLS':>{sk_w}}  "
+            f"{'TOKENS':>{stok_w}}  {'BYTES':>{sbyt_w}}  STATUS"
+        )
+        sk_sep = "-" * max(len(sk_header), 78)
+        lines.append(sk_sep)
+        lines.append(sk_header)
+        lines.append(sk_sep)
+        for grp in report.skill_groups:
+            lines.append(
+                f"{grp.connector:<{conn_w}}  {grp.skill_count:>{sk_w},}  "
+                f"{grp.tokens:>{stok_w},}  {grp.json_bytes:>{sbyt_w},}  {grp.status}"
+            )
+        lines.append(sk_sep)
+
     if report.findings:
         lines.append("")
         sev_w = max(len("SEVERITY"), *(len(f.severity.value.upper()) for f in report.findings))
         rule_w = max(len("RULE"), *(len(f.rule_id) for f in report.findings))
-        targets = [f.tool_name or "<total>" for f in report.findings]
+        targets = [f.tool_name or f.server_name or "<total>" for f in report.findings]
         tgt_w = max(len("TARGET"), *(len(t) for t in targets))
 
         f_header = f"{'SEVERITY':<{sev_w}}  {'RULE':<{rule_w}}  {'TARGET':<{tgt_w}}  MESSAGE"
@@ -172,6 +209,8 @@ def render_json(report: AuditReport) -> str:
             "max_depth": report.thresholds.max_depth,
             "context_window": report.thresholds.context_window,
             "max_context_pct": report.thresholds.max_context_pct,
+            "max_skills_per_connector": report.thresholds.max_skills_per_connector,
+            "max_skill_tokens": report.thresholds.max_skill_tokens,
             "top": report.thresholds.top,
             "disabled_rules": sorted(report.thresholds.disabled_rules),
         },
@@ -181,8 +220,11 @@ def render_json(report: AuditReport) -> str:
             "tools_count": len(report.tools),
             "displayed_tools_count": len(visible),
             "server_configs_count": len(report.server_configs),
+            "skill_groups_count": len(report.skill_groups),
+            "skills_count": sum(g.skill_count for g in report.skill_groups),
             "total_tool_tokens": report.total_tool_tokens,
             "total_config_tokens": report.total_config_tokens,
+            "total_skill_tokens": report.total_skill_tokens,
             "total_tokens": report.total_tokens,
             "total_json_bytes": report.total_json_bytes,
             "total_chars": report.total_chars,
@@ -198,6 +240,7 @@ def render_json(report: AuditReport) -> str:
                 "has_bom": s.has_bom,
                 "tools_count": len(s.tools),
                 "server_configs_count": len(s.server_configs),
+                "skill_groups_count": len(s.skill_groups),
             }
             for s in report.sources
         ],
@@ -214,6 +257,19 @@ def render_json(report: AuditReport) -> str:
                 "char_count": c.char_count,
             }
             for c in report.server_configs
+        ],
+        "skill_groups": [
+            {
+                "connector": g.connector,
+                "source_path": g.source_path,
+                "skill_count": g.skill_count,
+                "tokens": g.tokens,
+                "json_bytes": g.json_bytes,
+                "char_count": g.char_count,
+                "disabled": g.disabled,
+                "status": g.status,
+            }
+            for g in report.skill_groups
         ],
         "tools": [
             {
@@ -255,7 +311,9 @@ def render_sarif(report: AuditReport) -> str:
     sarif_rules = [
         {
             "id": r.rule_id,
-            "name": "".join(word.capitalize() for word in r.title.replace("-", " ").split()),
+            "name": "".join(
+                word.capitalize() for word in r.title.replace("-", " ").replace("/", " ").split()
+            ),
             "shortDescription": {"text": r.title},
             "fullDescription": {"text": r.summary},
             "help": {"text": r.remediation},
@@ -314,7 +372,7 @@ def render_sarif(report: AuditReport) -> str:
 
 
 def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in MTB001-MTB006 diagnostic rules as a readable table."""
+    """Render all built-in MTB001-MTB008 diagnostic rules as a readable table."""
     id_w = max(len("RULE"), *(len(r.rule_id) for r in rules))
     sev_w = max(len("SEVERITY"), *(len(r.default_severity.value.upper()) for r in rules))
     cat_w = max(len("CATEGORY"), *(len(r.category) for r in rules))
@@ -331,7 +389,7 @@ def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
 
 
 def render_rules_json(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in MTB001-MTB006 diagnostic rules as JSON."""
+    """Render all built-in MTB001-MTB008 diagnostic rules as JSON."""
     payload = {
         "schema_version": "1.0",
         "tool": "mcp-schema-budget",

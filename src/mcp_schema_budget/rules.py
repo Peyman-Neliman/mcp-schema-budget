@@ -1,4 +1,4 @@
-"""Built-in diagnostic rule catalog (MTB001-MTB006) for mcp-schema-budget."""
+"""Built-in diagnostic rule catalog (MTB001-MTB008) for mcp-schema-budget."""
 
 from __future__ import annotations
 
@@ -96,6 +96,38 @@ RULES: tuple[RuleSpec, ...] = (
             "to preserve usable conversation and code context."
         ),
         help_uri=f"{_DOC_BASE}-mtb006",
+    ),
+    RuleSpec(
+        rule_id="MTB007",
+        title="Auto-injected connector or plugin skills exceed budget",
+        default_severity=Severity.WARNING,
+        category="skills",
+        summary=(
+            "A connector, plugin, or MCP server auto-injects more skills than "
+            "--max-skills-per-connector (default: 10) or consumes more skill tokens than "
+            "--max-skill-tokens (default: 1500), individually or combined."
+        ),
+        remediation=(
+            "Disable unused connectors or plugins, trim auto-injected skill manifests, "
+            "or load connector skills lazily on demand."
+        ),
+        help_uri=f"{_DOC_BASE}-mtb007",
+    ),
+    RuleSpec(
+        rule_id="MTB008",
+        title="Unbounded bulk-retrieval tool schema missing limit parameter",
+        default_severity=Severity.WARNING,
+        category="payload",
+        summary=(
+            "A bulk-retrieval tool (list, search, query, find, fetch, get_all, export, "
+            "dump, or scan) defines an object inputSchema with no limit, pagination, "
+            "or payload-size bounding parameter."
+        ),
+        remediation=(
+            "Add an explicit limit, page_size, cursor, offset, or max_* parameter with "
+            "a safe default cap to bound response payload size."
+        ),
+        help_uri=f"{_DOC_BASE}-mtb008",
     ),
 )
 
