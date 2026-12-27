@@ -85,6 +85,8 @@ class ToolMetrics:
     has_object_schema: bool = False
     param_names: tuple[str, ...] = ()
     required_param_names: tuple[str, ...] = ()
+    bound_hint_names: tuple[str, ...] = ()
+    schema_unresolved: bool = False
 
 
 @dataclass(frozen=True)

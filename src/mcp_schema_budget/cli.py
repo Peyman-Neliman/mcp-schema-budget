@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import math
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,7 +20,7 @@ from mcp_schema_budget.formatters import (
     render_table,
 )
 from mcp_schema_budget.models import BudgetThresholds, ExitCode, InputError
-from mcp_schema_budget.redactor import redact_text
+from mcp_schema_budget.redactor import redact_text, sanitize_output
 from mcp_schema_budget.rules import RULES, RULES_BY_ID
 
 
@@ -234,21 +235,40 @@ def _run_audit(args: argparse.Namespace) -> int:
         paths = [Path(raw) for raw in args.files]
         report = audit_files(paths, thresholds=thresholds, tool_version=__version__)
     except InputError as exc:
-        print(f"ERROR: {redact_text(str(exc))}", file=sys.stderr)
+        print(sanitize_output(f"ERROR: {redact_text(str(exc))}"), file=sys.stderr)
         return int(ExitCode.OPERATIONAL_ERROR)
 
     if args.format == "json":
-        print(render_json(report))
+        print(sanitize_output(render_json(report)))
     elif args.format == "sarif":
-        print(render_sarif(report))
+        print(sanitize_output(render_sarif(report)))
     else:
-        print(render_table(report))
+        print(sanitize_output(render_table(report)))
 
     return int(report.exit_code)
 
 
+def _discard_stdout() -> None:
+    """Point stdout at os.devnull so the interpreter's final flush cannot fail again."""
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point returning POSIX/Windows exit code."""
+    try:
+        code = _main(argv)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:
+        # The reader closed the pipe early (`| head`, `Select-Object -First 1`): stop quietly
+        # instead of a traceback with exit 1, which CI would read as findings.
+        _discard_stdout()
+        return int(ExitCode.OPERATIONAL_ERROR)
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
     configure_utf8_streams()
     parser = build_parser()
     try:
@@ -263,9 +283,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.subcommand == "rules":
         if args.format == "json":
-            print(render_rules_json(RULES))
+            print(sanitize_output(render_rules_json(RULES)))
         else:
-            print(render_rules_table(RULES))
+            print(sanitize_output(render_rules_table(RULES)))
         return int(ExitCode.CLEAN)
 
     if args.subcommand == "audit":

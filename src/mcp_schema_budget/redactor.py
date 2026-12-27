@@ -23,9 +23,25 @@ _SENSITIVE_KEY_WORDS = (
 _SENSITIVE_KEY_PATTERN = "|".join(_SENSITIVE_KEY_WORDS)
 _SENSITIVE_KEY_RE = re.compile(rf"(?i)(?:{_SENSITIVE_KEY_PATTERN})")
 
-_WIN_USER_PATH_RE = re.compile(r"(?i)[A-Za-z]:\\Users\\[^\\/\s\"']+")
-_WIN_USER_FWD_RE = re.compile(r"(?i)[A-Za-z]:/Users/[^\\/\s\"']+")
-_POSIX_HOME_RE = re.compile(r"/(?:home|Users)/[^/\s\"']+")
+# A user-name path segment. Spaces are allowed only when another path separator follows
+# ("C:\Users\Jane Doe\x"), so free text like "C:\Users\bob is missing" keeps its tail.
+_WIN_SEGMENT = r"(?:[^\\/\s\"']+(?: [^\\/\s\"']+)*(?=\\)|[^\\/\s\"']+)"
+_FWD_SEGMENT = r"(?:[^\\/\s\"']+(?: [^\\/\s\"']+)*(?=/)|[^\\/\s\"']+)"
+# `\\+` also matches the doubled backslashes of repr()/JSON-escaped paths, e.g. the
+# "[Errno 13] Permission denied: 'C:\\\\Users\\\\bob\\\\x.json'" text of an OSError.
+_WSL_UNC_HOME_RE = re.compile(
+    r"(?i)\\\\+wsl(?:\$|\.localhost)\\+[^\\/\s\"']+\\+home\\+" + _WIN_SEGMENT
+)
+_UNC_ADMIN_SHARE_RE = re.compile(r"(?i)\\\\+[^\\/\s\"']+\\+[A-Za-z]\$\\+Users\\+" + _WIN_SEGMENT)
+_WIN_USER_PATH_RE = re.compile(r"(?i)[A-Za-z]:\\+Users\\+" + _WIN_SEGMENT)
+_WIN_USER_FWD_RE = re.compile(r"(?i)[A-Za-z]:/Users/" + _FWD_SEGMENT)
+_POSIX_HOME_RE = re.compile(r"(?:/mnt/[A-Za-z])?/(?:home|Users)/" + _FWD_SEGMENT)
+
+# C0/C1 controls (ANSI escapes start with ESC) and Unicode bidi controls ("Trojan Source")
+# from input files must never reach a terminal or a JSON/SARIF viewer.
+_UNSAFE_OUTPUT_RE = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
 
 _URL_CREDS_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s:@\"']+:[^/\s@\"']+)@")
 _AUTH_SCHEME_RE = re.compile(r"(?i)\b(Bearer|Basic|Token)\s+(\[REDACTED\]|[^\s\"',;\]}]+)")
@@ -57,10 +73,17 @@ def redact_path(path_text: str) -> str:
     """Replace absolute Windows/POSIX user home prefixes with '~'."""
     if not path_text:
         return path_text
-    out = _WIN_USER_PATH_RE.sub("~", path_text)
+    out = _WSL_UNC_HOME_RE.sub("~", path_text)
+    out = _UNC_ADMIN_SHARE_RE.sub("~", out)
+    out = _WIN_USER_PATH_RE.sub("~", out)
     out = _WIN_USER_FWD_RE.sub("~", out)
     out = _POSIX_HOME_RE.sub("~", out)
     return out
+
+
+def sanitize_output(text: str) -> str:
+    """Replace terminal control and bidi characters (keeping tab and newline) with '?'."""
+    return _UNSAFE_OUTPUT_RE.sub("?", text)
 
 
 def redact_text(text: str) -> str:

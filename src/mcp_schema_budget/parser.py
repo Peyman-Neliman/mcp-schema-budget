@@ -33,6 +33,12 @@ class _SchemaStats:
     has_object_schema: bool = False
     param_names: tuple[str, ...] = ()
     required_param_names: tuple[str, ...] = ()
+    bound_hint_names: tuple[str, ...] = ()
+    schema_unresolved: bool = False
+
+
+_COMBINATOR_KEYS = ("allOf", "anyOf", "oneOf")
+_MAX_SCOPE_NODES = 32
 
 
 def _display_path(path: Path) -> str:
@@ -118,6 +124,55 @@ def _walk_schema(
                     )
 
 
+def _resolve_local_ref(root: dict[str, Any], ref: Any) -> dict[str, Any] | None:
+    """Resolve a same-document `#/$defs/...` or `#/definitions/...` JSON Schema pointer."""
+    if not isinstance(ref, str) or not ref.startswith(("#/$defs/", "#/definitions/")):
+        return None
+    node: Any = root
+    for part in ref[2:].split("/"):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part.replace("~1", "/").replace("~0", "~"))
+    return node if isinstance(node, dict) else None
+
+
+def _bounding_scope(schema: dict[str, Any]) -> tuple[tuple[str, ...], bool]:
+    """Names that can bound a result set, and whether part of the schema stays unseen.
+
+    Covers top-level properties, one nested object level (`options.limit`), local `$ref`s
+    and allOf/anyOf/oneOf branches. An unresolvable `$ref` leaves the scope unknown.
+    """
+    names: list[str] = []
+    unresolved = False
+    nodes: list[dict[str, Any]] = [schema]
+    idx = 0
+    while idx < len(nodes) and idx < _MAX_SCOPE_NODES:
+        node = nodes[idx]
+        idx += 1
+        if "$ref" in node:
+            target = _resolve_local_ref(schema, node["$ref"])
+            if target is None:
+                unresolved = True
+            elif all(target is not seen for seen in nodes):
+                nodes.append(target)
+        for key in _COMBINATOR_KEYS:
+            branches = node.get(key)
+            if isinstance(branches, list):
+                nodes.extend(b for b in branches if isinstance(b, dict))
+        props = node.get("properties")
+        if not isinstance(props, dict):
+            continue
+        for raw_name, prop in props.items():
+            names.append(redact_text(str(raw_name)))
+            if not isinstance(prop, dict):
+                continue
+            nested = _resolve_local_ref(schema, prop["$ref"]) if "$ref" in prop else prop
+            nested_props = nested.get("properties") if nested else None
+            if isinstance(nested_props, dict):
+                names.extend(redact_text(str(key)) for key in nested_props)
+    return tuple(names), unresolved
+
+
 def analyze_input_schema(schema: Any, *, max_desc_chars: int) -> _SchemaStats:
     """Measure top-level parameter count, nesting depth, and parameter descriptions."""
     stats = _SchemaStats()
@@ -135,6 +190,8 @@ def analyze_input_schema(schema: Any, *, max_desc_chars: int) -> _SchemaStats:
         or (schema_type is None and not schema)
     ):
         stats.has_object_schema = True
+
+    stats.bound_hint_names, stats.schema_unresolved = _bounding_scope(schema)
 
     raw_required = schema.get("required")
     if isinstance(raw_required, list):
@@ -192,6 +249,8 @@ def _parse_tool_item(
         has_object_schema=schema_stats.has_object_schema,
         param_names=schema_stats.param_names,
         required_param_names=schema_stats.required_param_names,
+        bound_hint_names=schema_stats.bound_hint_names,
+        schema_unresolved=schema_stats.schema_unresolved,
     )
 
 
@@ -282,6 +341,28 @@ def _parse_skill_group(
         disabled=disabled,
         status="DISABLED" if disabled else "OK",
     )
+
+
+def _parse_skill_group_leniently(
+    raw_skills: Any,
+    *,
+    connector_name: str,
+    source_path: str,
+    disabled: bool,
+    lenient: bool,
+) -> SkillGroupMetrics | None:
+    """Parse a skills payload; skip it (instead of aborting) when `lenient` is set."""
+    try:
+        return _parse_skill_group(
+            raw_skills,
+            connector_name=connector_name,
+            source_path=source_path,
+            disabled=disabled,
+        )
+    except InputError:
+        if lenient:
+            return None
+        raise
 
 
 def _parse_connector_map(
@@ -565,14 +646,15 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                         handled = True
 
                     if "skills" in srv_payload:
-                        skill_groups.append(
-                            _parse_skill_group(
-                                srv_payload["skills"],
-                                connector_name=clean_srv,
-                                source_path=disp,
-                                disabled=_is_entry_disabled(srv_payload),
-                            )
+                        srv_group = _parse_skill_group_leniently(
+                            srv_payload["skills"],
+                            connector_name=clean_srv,
+                            source_path=disp,
+                            disabled=_is_entry_disabled(srv_payload),
+                            lenient=handled,
                         )
+                        if srv_group is not None:
+                            skill_groups.append(srv_group)
                         handled = True
 
                     if not handled:
@@ -599,18 +681,22 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                 server_configs.append(cfg_overhead)
                 server_names.append(cfg_overhead.server)
                 if isinstance(srv_cfg, dict) and "skills" in srv_cfg:
-                    skill_groups.append(
-                        _parse_skill_group(
-                            srv_cfg["skills"],
-                            connector_name=cfg_overhead.server,
-                            source_path=disp,
-                            disabled=cfg_overhead.disabled,
-                        )
+                    cfg_group = _parse_skill_group_leniently(
+                        srv_cfg["skills"],
+                        connector_name=cfg_overhead.server,
+                        source_path=disp,
+                        disabled=cfg_overhead.disabled,
+                        lenient=True,
                     )
+                    if cfg_group is not None:
+                        skill_groups.append(cfg_group)
+
+        # Files that already carry tools or server configs (all v0.1.1 inputs) treat a
+        # malformed skills/connectors/plugins key as unrelated data instead of failing.
+        has_core_content = bool(kinds_found or tools or server_configs)
 
         # 5. Top-level skills array/object: {"skills": [...] | {...}}
         if "skills" in data:
-            kinds_found.append("skills")
             top_connector = (
                 data.get("connector")
                 or data.get("plugin")
@@ -622,35 +708,33 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                 if isinstance(top_connector, str) and top_connector.strip()
                 else default_server
             )
-            skill_groups.append(
-                _parse_skill_group(
-                    data["skills"],
-                    connector_name=resolved_connector,
-                    source_path=disp,
-                    disabled=_is_entry_disabled(data),
-                )
+            top_group = _parse_skill_group_leniently(
+                data["skills"],
+                connector_name=resolved_connector,
+                source_path=disp,
+                disabled=_is_entry_disabled(data),
+                lenient=has_core_content,
             )
+            if top_group is not None:
+                kinds_found.append("skills")
+                skill_groups.append(top_group)
 
         # 6. Top-level connectors/plugins maps: {"connectors": {...}} / {"plugins": {...}}
-        if "connectors" in data:
-            kinds_found.append("connectors")
-            skill_groups.extend(
-                _parse_connector_map(
-                    data["connectors"],
-                    field_name="connectors",
+        for map_field in ("connectors", "plugins"):
+            if map_field not in data:
+                continue
+            try:
+                map_groups = _parse_connector_map(
+                    data[map_field],
+                    field_name=map_field,
                     source_path=disp,
                 )
-            )
-
-        if "plugins" in data:
-            kinds_found.append("plugins")
-            skill_groups.extend(
-                _parse_connector_map(
-                    data["plugins"],
-                    field_name="plugins",
-                    source_path=disp,
-                )
-            )
+            except InputError:
+                if not has_core_content:
+                    raise
+                continue
+            kinds_found.append(map_field)
+            skill_groups.extend(map_groups)
 
         if not kinds_found:
             raise InputError(

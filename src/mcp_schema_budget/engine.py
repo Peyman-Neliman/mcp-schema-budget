@@ -76,9 +76,25 @@ _BOUNDING_EXACT_PARAMS = frozenset(
         "paginate",
         "next_token",
         "continuation_token",
+        "top",
+        "max",
+        "num",
+        "n",
+        "after",
+        "before",
+        "rows",
     }
 )
-_BOUNDING_SUFFIXES = ("_limit", "_cursor", "_offset", "_count", "_size", "_budget", "_window")
+_BOUNDING_SUFFIXES = (
+    "_limit",
+    "_cursor",
+    "_offset",
+    "_count",
+    "_size",
+    "_budget",
+    "_window",
+    "_per_page",
+)
 _SINGLE_ID_EXACT = frozenset({"id", "uuid", "guid"})
 
 
@@ -96,7 +112,7 @@ def _is_bounding_param(param_name: str) -> bool:
     return (
         norm in _BOUNDING_EXACT_PARAMS
         or norm.startswith("max_")
-        or norm.startswith("page")
+        or norm.startswith(("page", "num_", "limit_"))
         or norm.endswith(_BOUNDING_SUFFIXES)
     )
 
@@ -111,38 +127,35 @@ def _has_single_entity_id(required_params: tuple[str, ...]) -> bool:
 
 def _is_bulk_retrieval_name(name: str, required_params: tuple[str, ...]) -> bool:
     segments = [seg for seg in _NAMESPACE_SEP_RE.split(name) if seg]
-    candidates = [name]
-    if len(segments) > 1:
-        candidates.append(segments[-1])
-
-    for candidate in candidates:
-        tokens = _tokenize_identifier(candidate)
-        if not tokens:
-            continue
-        first = tokens[0]
-        if first in _BULK_VERBS:
-            return True
-        if first == "get" and len(tokens) >= 2 and tokens[1] == "all":
-            return True
-        if first == "fetch":
-            if len(tokens) == 1:
-                return True
-            rest = tokens[1:]
-            last = rest[-1]
-            is_plural = last.endswith("s") and not last.endswith(("ss", "us", "is"))
-            if "all" in rest or last in _COLLECTIVE_FETCH_TARGETS or is_plural:
-                return True
-            if not _has_single_entity_id(required_params):
-                return True
+    if not segments:
+        return False
+    tokens = _tokenize_identifier(segments[-1])
+    if not tokens:
+        return False
+    if len(segments) > 1 and len(tokens) == 1 and tokens[0] not in _BULK_VERBS:
+        # "list.issues" / "search/repos": a bare verb segment followed by a bare noun.
+        prev = _tokenize_identifier(segments[-2])
+        return len(prev) == 1 and prev[0] in _BULK_VERBS
+    first = tokens[0]
+    if first in _BULK_VERBS:
+        return not (first in {"query", "find"} and _has_single_entity_id(required_params))
+    if first == "get" and len(tokens) >= 2 and tokens[1] == "all":
+        return True
+    if first == "fetch" and len(tokens) >= 2:
+        rest = tokens[1:]
+        last = rest[-1]
+        is_plural = last.endswith("s") and not last.endswith(("ss", "us", "is"))
+        return "all" in rest or last in _COLLECTIVE_FETCH_TARGETS or is_plural
     return False
 
 
 def _is_unbounded_bulk_retrieval_tool(tool: ToolMetrics) -> bool:
-    if not tool.has_object_schema:
+    if not tool.has_object_schema or tool.schema_unresolved:
         return False
     if not _is_bulk_retrieval_name(tool.name, tool.required_param_names):
         return False
-    return not any(_is_bounding_param(param) for param in tool.param_names)
+    names = tool.bound_hint_names or tool.param_names
+    return not any(_is_bounding_param(param) for param in names)
 
 
 def _is_enabled(rule_id: str, thresholds: BudgetThresholds) -> bool:
