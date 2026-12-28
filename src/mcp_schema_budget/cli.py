@@ -37,8 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-schema-budget",
         description=(
-            "Offline, read-only CLI auditing MCP tools/list JSON and server configs "
-            "for tool-schema token bloat, verbose descriptions, and context budget thresholds."
+            "Offline, read-only CLI auditing MCP tools/list, resources/list, server configs, "
+            "and connector skills for token bloat, unbounded payloads, and budget thresholds."
         ),
     )
     parser.add_argument(
@@ -52,13 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
     # audit subcommand
     audit_p = subparsers.add_parser(
         "audit",
-        help="Audit one or more MCP tools/list or server config JSON files (read-only).",
+        help="Audit one or more MCP tools/list, resources/list, or server config JSON files.",
     )
     audit_p.add_argument(
         "files",
         nargs="+",
         metavar="FILE",
-        help="One or more MCP tools/list, JSON-RPC, server catalog, or mcpServers JSON files.",
+        help="One or more MCP tools/list, resources/list, JSON-RPC, catalog, or config JSON files.",
     )
     audit_p.add_argument(
         "--max-total-tokens",
@@ -127,6 +127,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     audit_p.add_argument(
+        "--max-resource-bytes",
+        type=int,
+        default=10_485_760,
+        metavar="N",
+        help=(
+            "Warn via MTB009 when a resource payload (base64-adjusted for binary/media MIME "
+            "types) exceeds N bytes (default: 10485760 = 10 MiB)."
+        ),
+    )
+    audit_p.add_argument(
         "--format",
         choices=("table", "json", "sarif"),
         default="table",
@@ -135,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit_p.add_argument(
         "--strict",
         action="store_true",
-        help="Treat warning findings (MTB003-MTB008) as failures (exit code 1).",
+        help="Treat warning findings (MTB003-MTB009) as failures (exit code 1).",
     )
     audit_p.add_argument(
         "--top",
@@ -155,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     # rules subcommand
     rules_p = subparsers.add_parser(
         "rules",
-        help="List all built-in diagnostic rules (MTB001-MTB008).",
+        help="List all built-in diagnostic rules (MTB001-MTB009).",
     )
     rules_p.add_argument(
         "--format",
@@ -180,6 +190,7 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         ("--context-window", args.context_window),
         ("--max-skills-per-connector", args.max_skills_per_connector),
         ("--max-skill-tokens", args.max_skill_tokens),
+        ("--max-resource-bytes", args.max_resource_bytes),
     )
     for flag, value in positive_int_flags:
         if value < 1:
@@ -220,6 +231,7 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         disabled_rules=frozenset(disabled_rules),
         max_skills_per_connector=args.max_skills_per_connector,
         max_skill_tokens=args.max_skill_tokens,
+        max_resource_bytes=args.max_resource_bytes,
     )
 
 

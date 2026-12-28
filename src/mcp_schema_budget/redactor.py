@@ -25,16 +25,26 @@ _SENSITIVE_KEY_RE = re.compile(rf"(?i)(?:{_SENSITIVE_KEY_PATTERN})")
 
 # A user-name path segment. Spaces are allowed only when another path separator follows
 # ("C:\Users\Jane Doe\x"), so free text like "C:\Users\bob is missing" keeps its tail.
-_WIN_SEGMENT = r"(?:[^\\/\s\"']+(?: [^\\/\s\"']+)*(?=\\)|[^\\/\s\"']+)"
-_FWD_SEGMENT = r"(?:[^\\/\s\"']+(?: [^\\/\s\"']+)*(?=/)|[^\\/\s\"']+)"
+_WIN_SEGMENT = r"(?:[^\\/\s\"'?#]+(?: [^\\/\s\"'?#]+)*(?=\\)|[^\\/\s\"'?#]+)"
+_FWD_SEGMENT = r"(?:[^\\/\s\"'?#]+(?: [^\\/\s\"'?#]+)*(?=/)|[^\\/\s\"'?#]+)"
 # `\\+` also matches the doubled backslashes of repr()/JSON-escaped paths, e.g. the
 # "[Errno 13] Permission denied: 'C:\\\\Users\\\\bob\\\\x.json'" text of an OSError.
 _WSL_UNC_HOME_RE = re.compile(
-    r"(?i)\\\\+wsl(?:\$|\.localhost)\\+[^\\/\s\"']+\\+home\\+" + _WIN_SEGMENT
+    r"(?i)\\\\+wsl(?:\$|\.localhost)\\+[^\\/\s\"'?#]+\\+home\\+" + _WIN_SEGMENT
 )
-_UNC_ADMIN_SHARE_RE = re.compile(r"(?i)\\\\+[^\\/\s\"']+\\+[A-Za-z]\$\\+Users\\+" + _WIN_SEGMENT)
+_WSL_URI_HOME_RE = re.compile(
+    r"(?i)(file://)/*wsl(?:\$|%24|\.localhost)/+[^\\/\s\"'?#]+/+home/+" + _FWD_SEGMENT
+)
+_WSL_FWD_HOME_RE = re.compile(
+    r"(?i)//+wsl(?:\$|%24|\.localhost)/+[^\\/\s\"'?#]+/+home/+" + _FWD_SEGMENT
+)
+_UNC_ADMIN_SHARE_RE = re.compile(r"(?i)\\\\+[^\\/\s\"'?#]+\\+[A-Za-z]\$\\+Users\\+" + _WIN_SEGMENT)
+_UNC_ADMIN_URI_RE = re.compile(
+    r"(?i)(file://)/*[^\\/\s\"'?#]+/+[A-Za-z](?:\$|%24)/+Users/+" + _FWD_SEGMENT
+)
+_UNC_ADMIN_FWD_RE = re.compile(r"(?i)//+[^\\/\s\"'?#]+/+[A-Za-z](?:\$|%24)/+Users/+" + _FWD_SEGMENT)
 _WIN_USER_PATH_RE = re.compile(r"(?i)[A-Za-z]:\\+Users\\+" + _WIN_SEGMENT)
-_WIN_USER_FWD_RE = re.compile(r"(?i)[A-Za-z]:/Users/" + _FWD_SEGMENT)
+_WIN_USER_FWD_RE = re.compile(r"(?i)[A-Za-z](?::|%3[Aa])/Users/" + _FWD_SEGMENT)
 _POSIX_HOME_RE = re.compile(r"(?:/mnt/[A-Za-z])?/(?:home|Users)/" + _FWD_SEGMENT)
 
 # C0/C1 controls (ANSI escapes start with ESC) and Unicode bidi controls ("Trojan Source")
@@ -44,6 +54,7 @@ _UNSAFE_OUTPUT_RE = re.compile(
 )
 
 _URL_CREDS_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s:@\"']+:[^/\s@\"']+)@")
+_QUERY_SIG_RE = re.compile(r"(?i)([?&](?:sig|signature|x-amz-signature)=)([^&\s\"'#]+)")
 _AUTH_SCHEME_RE = re.compile(r"(?i)\b(Bearer|Basic|Token)\s+(\[REDACTED\]|[^\s\"',;\]}]+)")
 _JSON_SECRET_KV_RE = re.compile(
     rf"""(?i)("([^"]*(?:{_SENSITIVE_KEY_PATTERN})[^"]*)"\s*:\s*")([^"]*)(")"""
@@ -70,11 +81,15 @@ def is_sensitive_key(key: str) -> bool:
 
 
 def redact_path(path_text: str) -> str:
-    """Replace absolute Windows/POSIX user home prefixes with '~'."""
+    """Replace absolute Windows/POSIX/WSL/URI user home prefixes with '~'."""
     if not path_text:
         return path_text
     out = _WSL_UNC_HOME_RE.sub("~", path_text)
+    out = _WSL_URI_HOME_RE.sub(r"\1/~", out)
+    out = _WSL_FWD_HOME_RE.sub("~", out)
     out = _UNC_ADMIN_SHARE_RE.sub("~", out)
+    out = _UNC_ADMIN_URI_RE.sub(r"\1/~", out)
+    out = _UNC_ADMIN_FWD_RE.sub("~", out)
     out = _WIN_USER_PATH_RE.sub("~", out)
     out = _WIN_USER_FWD_RE.sub("~", out)
     out = _POSIX_HOME_RE.sub("~", out)
@@ -92,6 +107,7 @@ def redact_text(text: str) -> str:
         return text
     out = redact_path(text)
     out = _URL_CREDS_RE.sub(lambda m: f"{m.group(1)}{REDACTED}@", out)
+    out = _QUERY_SIG_RE.sub(lambda m: f"{m.group(1)}{REDACTED}", out)
     out = _AUTH_SCHEME_RE.sub(lambda m: f"{m.group(1)} {REDACTED}", out)
     out = _JSON_SECRET_KV_RE.sub(lambda m: f"{m.group(1)}{REDACTED}{m.group(4)}", out)
     out = _SECRET_KV_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", out)

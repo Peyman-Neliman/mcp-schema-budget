@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from mcp_schema_budget.models import AuditReport, RuleSpec, Severity, ToolMetrics
+from mcp_schema_budget.models import AuditReport, ResourceMetrics, RuleSpec, Severity, ToolMetrics
 from mcp_schema_budget.rules import RULES
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -33,6 +33,14 @@ def _visible_tools(report: AuditReport) -> tuple[ToolMetrics, ...]:
     return report.tools
 
 
+def _fmt_resource_size(resource: ResourceMetrics) -> str:
+    if resource.declared_size_bytes is not None:
+        return f"{resource.declared_size_bytes:,}"
+    if resource.is_template:
+        return "template"
+    return "unknown"
+
+
 def render_table(report: AuditReport) -> str:
     """Render a crisp, deterministic ASCII table suitable for terminals and CI logs."""
     ctx_lbl = _fmt_ctx_window(report.thresholds.context_window)
@@ -41,9 +49,11 @@ def render_table(report: AuditReport) -> str:
         if report.skill_groups
         else ""
     )
+    resources_segment = f" | resources={len(report.resources):,}" if report.resources else ""
     lines: list[str] = [
         f"mcp-schema-budget v{report.tool_version} | files={len(report.sources)} | "
-        f"servers={report.servers_count} | tools={len(report.tools)}{skills_segment} | "
+        f"servers={report.servers_count} | tools={len(report.tools)}"
+        f"{skills_segment}{resources_segment} | "
         f"tokens={report.total_tokens:,}/{report.thresholds.max_total_tokens:,} "
         f"({report.context_share_pct:.2f}% of {ctx_lbl} ctx)"
     ]
@@ -150,11 +160,42 @@ def render_table(report: AuditReport) -> str:
             )
         lines.append(sk_sep)
 
+    if report.resources:
+        if visible or report.server_configs or report.skill_groups:
+            lines.append("")
+        res_w = max(len("RESOURCE"), *(len(r.name) for r in report.resources))
+        rsrv_w = max(len("SERVER"), *(len(r.server) for r in report.resources))
+        mime_vals = [r.mime_type or "-" for r in report.resources]
+        mime_w = max(len("MIME"), *(len(m) for m in mime_vals))
+        size_vals = [_fmt_resource_size(r) for r in report.resources]
+        size_w = max(len("SIZE_BYTES"), *(len(s) for s in size_vals))
+        rtok_w = max(
+            len("TOKENS"),
+            len(f"{report.total_resource_tokens:,}"),
+            *(len(f"{r.tokens:,}") for r in report.resources),
+        )
+        r_header = (
+            f"{'RESOURCE':<{res_w}}  {'SERVER':<{rsrv_w}}  {'MIME':<{mime_w}}  "
+            f"{'SIZE_BYTES':>{size_w}}  {'TOKENS':>{rtok_w}}  STATUS"
+        )
+        r_sep = "-" * max(len(r_header), 78)
+        lines.append(r_sep)
+        lines.append(r_header)
+        lines.append(r_sep)
+        for res, mime_val, size_val in zip(report.resources, mime_vals, size_vals, strict=True):
+            lines.append(
+                f"{res.name:<{res_w}}  {res.server:<{rsrv_w}}  {mime_val:<{mime_w}}  "
+                f"{size_val:>{size_w}}  {res.tokens:>{rtok_w},}  {res.status}"
+            )
+        lines.append(r_sep)
+
     if report.findings:
         lines.append("")
         sev_w = max(len("SEVERITY"), *(len(f.severity.value.upper()) for f in report.findings))
         rule_w = max(len("RULE"), *(len(f.rule_id) for f in report.findings))
-        targets = [f.tool_name or f.server_name or "<total>" for f in report.findings]
+        targets = [
+            f.tool_name or f.resource_name or f.server_name or "<total>" for f in report.findings
+        ]
         tgt_w = max(len("TARGET"), *(len(t) for t in targets))
 
         f_header = f"{'SEVERITY':<{sev_w}}  {'RULE':<{rule_w}}  {'TARGET':<{tgt_w}}  MESSAGE"
@@ -211,6 +252,7 @@ def render_json(report: AuditReport) -> str:
             "max_context_pct": report.thresholds.max_context_pct,
             "max_skills_per_connector": report.thresholds.max_skills_per_connector,
             "max_skill_tokens": report.thresholds.max_skill_tokens,
+            "max_resource_bytes": report.thresholds.max_resource_bytes,
             "top": report.thresholds.top,
             "disabled_rules": sorted(report.thresholds.disabled_rules),
         },
@@ -222,9 +264,11 @@ def render_json(report: AuditReport) -> str:
             "server_configs_count": len(report.server_configs),
             "skill_groups_count": len(report.skill_groups),
             "skills_count": sum(g.skill_count for g in report.skill_groups),
+            "resources_count": len(report.resources),
             "total_tool_tokens": report.total_tool_tokens,
             "total_config_tokens": report.total_config_tokens,
             "total_skill_tokens": report.total_skill_tokens,
+            "total_resource_tokens": report.total_resource_tokens,
             "total_tokens": report.total_tokens,
             "total_json_bytes": report.total_json_bytes,
             "total_chars": report.total_chars,
@@ -241,6 +285,7 @@ def render_json(report: AuditReport) -> str:
                 "tools_count": len(s.tools),
                 "server_configs_count": len(s.server_configs),
                 "skill_groups_count": len(s.skill_groups),
+                "resources_count": len(s.resources),
             }
             for s in report.sources
         ],
@@ -271,6 +316,22 @@ def render_json(report: AuditReport) -> str:
             }
             for g in report.skill_groups
         ],
+        "resources": [
+            {
+                "name": r.name,
+                "uri": r.uri,
+                "server": r.server,
+                "source_path": r.source_path,
+                "mime_type": r.mime_type,
+                "declared_size_bytes": r.declared_size_bytes,
+                "is_template": r.is_template,
+                "tokens": r.tokens,
+                "json_bytes": r.json_bytes,
+                "char_count": r.char_count,
+                "status": r.status,
+            }
+            for r in report.resources
+        ],
         "tools": [
             {
                 "name": t.name,
@@ -295,6 +356,7 @@ def render_json(report: AuditReport) -> str:
                 "severity": f.severity.value,
                 "path": f.path,
                 "tool_name": f.tool_name,
+                "resource_name": f.resource_name,
                 "server_name": f.server_name,
                 "message": f.message,
                 "remediation": f.remediation,
@@ -329,6 +391,8 @@ def render_sarif(report: AuditReport) -> str:
         props: dict[str, Any] = {"remediation": f.remediation}
         if f.tool_name:
             props["toolName"] = f.tool_name
+        if f.resource_name:
+            props["resourceName"] = f.resource_name
         if f.server_name:
             props["serverName"] = f.server_name
         if f.evidence:
@@ -372,7 +436,7 @@ def render_sarif(report: AuditReport) -> str:
 
 
 def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in MTB001-MTB008 diagnostic rules as a readable table."""
+    """Render all built-in MTB001-MTB009 diagnostic rules as a readable table."""
     id_w = max(len("RULE"), *(len(r.rule_id) for r in rules))
     sev_w = max(len("SEVERITY"), *(len(r.default_severity.value.upper()) for r in rules))
     cat_w = max(len("CATEGORY"), *(len(r.category) for r in rules))
@@ -389,7 +453,7 @@ def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
 
 
 def render_rules_json(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in MTB001-MTB008 diagnostic rules as JSON."""
+    """Render all built-in MTB001-MTB009 diagnostic rules as JSON."""
     payload = {
         "schema_version": "1.0",
         "tool": "mcp-schema-budget",

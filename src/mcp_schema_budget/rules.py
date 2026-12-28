@@ -1,4 +1,4 @@
-"""Built-in diagnostic rule catalog (MTB001-MTB008) for mcp-schema-budget."""
+"""Built-in diagnostic rule catalog (MTB001-MTB009) for mcp-schema-budget."""
 
 from __future__ import annotations
 
@@ -128,6 +128,23 @@ RULES: tuple[RuleSpec, ...] = (
             "a safe default cap to bound response payload size."
         ),
         help_uri=f"{_DOC_BASE}-mtb008",
+    ),
+    RuleSpec(
+        rule_id="MTB009",
+        title="Unbounded file/media read tool or oversized MCP resource",
+        default_severity=Severity.WARNING,
+        category="resources",
+        summary=(
+            "A file or media read tool omits a size/range cap parameter, or an MCP "
+            "resource exceeds --max-resource-bytes (default: 10 MiB, base64-adjusted "
+            "for binary/media MIME types) or omits 'size' metadata on a file/media URI."
+        ),
+        remediation=(
+            "Add an explicit size or range cap (max_bytes, head/tail, start_line/end_line, "
+            "or byte_offset/length) to file/media read tools, declare accurate 'size' "
+            "metadata on resources, and bound payloads below the transport limit."
+        ),
+        help_uri=f"{_DOC_BASE}-mtb009",
     ),
 )
 

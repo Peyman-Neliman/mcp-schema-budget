@@ -1,0 +1,63 @@
+{
+  "server": "filesystem",
+  "tools": [
+    {
+      "name": "read_media_file",
+      "description": "Read an image or audio file from the workspace and return its base64 payload.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Workspace-relative path to the media file."
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "read_file",
+      "description": "Read UTF-8 text from a workspace file with optional head or tail line caps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Workspace-relative path to the text file."
+          },
+          "head": {
+            "type": "integer",
+            "description": "Return only the first N lines of the file."
+          },
+          "tail": {
+            "type": "integer",
+            "description": "Return only the last N lines of the file."
+          }
+        },
+        "required": ["path"]
+      }
+    }
+  ],
+  "resources": [
+    {
+      "uri": "file:///workspace/assets/dashboard_capture.png",
+      "name": "dashboard_capture.png",
+      "description": "Full-resolution synthetic dashboard screenshot.",
+      "mimeType": "image/png",
+      "size": 8388608
+    },
+    {
+      "uri": "file:///workspace/exports/raw_dump.bin",
+      "name": "raw_dump.bin",
+      "description": "Unbounded binary workspace export without size metadata.",
+      "mimeType": "application/octet-stream"
+    },
+    {
+      "uri": "file:///workspace/docs/release_notes.txt",
+      "name": "release_notes.txt",
+      "description": "Short synthetic release notes document.",
+      "mimeType": "text/plain",
+      "size": 4096
+    }
+  ]
+}

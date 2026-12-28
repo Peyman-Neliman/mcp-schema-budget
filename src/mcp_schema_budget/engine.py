@@ -1,4 +1,4 @@
-"""Audit rule engine evaluating MTB001-MTB008 across parsed MCP files."""
+"""Audit rule engine evaluating MTB001-MTB009 across parsed MCP files."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from mcp_schema_budget.models import (
     BudgetThresholds,
     Finding,
     ParsedSource,
+    ResourceMetrics,
     ServerConfigOverhead,
     Severity,
     SkillGroupMetrics,
@@ -97,6 +98,113 @@ _BOUNDING_SUFFIXES = (
 )
 _SINGLE_ID_EXACT = frozenset({"id", "uuid", "guid"})
 
+_FILE_MEDIA_PAYLOAD_NOUNS = frozenset(
+    {
+        "file",
+        "files",
+        "media",
+        "binary",
+        "binaries",
+        "image",
+        "images",
+        "audio",
+        "video",
+        "blob",
+        "blobs",
+        "attachment",
+        "attachments",
+        "pdf",
+    }
+)
+_FILE_METADATA_SUFFIXES = frozenset(
+    {
+        "info",
+        "metadata",
+        "meta",
+        "stat",
+        "stats",
+        "status",
+        "size",
+        "sizes",
+        "hash",
+        "checksum",
+        "permissions",
+        "perms",
+        "path",
+        "paths",
+        "name",
+        "names",
+        "type",
+        "types",
+        "header",
+        "headers",
+        "exists",
+        "tree",
+        "list",
+    }
+)
+_FILE_GET_CONTENT_SUFFIXES = frozenset(
+    {"content", "contents", "bytes", "data", "raw", "file", "files", "blob", "payload"}
+)
+_FILE_BOUNDING_EXACT_PARAMS = frozenset(
+    {
+        "max_bytes",
+        "max_size",
+        "max_chars",
+        "max_lines",
+        "max_length",
+        "max_tokens",
+        "limit",
+        "head",
+        "tail",
+        "offset",
+        "start_line",
+        "end_line",
+        "line_start",
+        "line_end",
+        "from_line",
+        "to_line",
+        "lines",
+        "byte_offset",
+        "start_byte",
+        "end_byte",
+        "byte_range",
+        "bytes",
+        "length",
+        "byte_length",
+        "chunk_size",
+        "chunk",
+        "range",
+        "size_limit",
+        "size",
+        "count",
+        "page",
+        "page_size",
+        "cursor",
+        "window",
+        "budget",
+        "top",
+        "max",
+        "skip",
+        "take",
+    }
+)
+_FILE_BOUNDING_SUFFIXES = (
+    "_limit",
+    "_offset",
+    "_size",
+    "_length",
+    "_bytes",
+    "_chars",
+    "_lines",
+    "_range",
+    "_budget",
+    "_window",
+    "_count",
+)
+_BINARY_MEDIA_MIME_PREFIXES = ("image/", "video/", "audio/")
+_BINARY_MEDIA_MIME_EXACT = frozenset({"application/pdf", "application/octet-stream"})
+
 
 def _tokenize_identifier(name: str) -> list[str]:
     step1 = _CAMEL_BOUNDARY_1.sub(r"\1_\2", name)
@@ -149,8 +257,74 @@ def _is_bulk_retrieval_name(name: str, required_params: tuple[str, ...]) -> bool
     return False
 
 
+def _is_file_read_bounding_param(param_name: str) -> bool:
+    tokens = _tokenize_identifier(param_name)
+    if not tokens:
+        return False
+    norm = "_".join(tokens)
+    return (
+        norm in _FILE_BOUNDING_EXACT_PARAMS
+        or norm.startswith(("max_", "limit_"))
+        or norm.endswith(_FILE_BOUNDING_SUFFIXES)
+    )
+
+
+def _is_file_media_read_name(name: str) -> bool:
+    segments = [seg for seg in _NAMESPACE_SEP_RE.split(name) if seg]
+    if not segments:
+        return False
+    tokens = _tokenize_identifier(segments[-1])
+    if not tokens:
+        return False
+    if len(segments) > 1 and len(tokens) == 1 and tokens[0] not in {"read", "load", "download"}:
+        prev = _tokenize_identifier(segments[-2])
+        if len(prev) == 1 and prev[0] in {"read", "load", "download"}:
+            tokens = prev + tokens
+    if len(tokens) < 2:
+        return False
+    first = tokens[0]
+    rest = tokens[1:]
+    last = rest[-1]
+    if last in _FILE_METADATA_SUFFIXES:
+        return False
+    if first in {"read", "load", "download"}:
+        return any(tok in _FILE_MEDIA_PAYLOAD_NOUNS for tok in rest)
+    if first == "get" and rest[0] in _FILE_MEDIA_PAYLOAD_NOUNS:
+        return len(rest) == 1 or last in _FILE_GET_CONTENT_SUFFIXES
+    return False
+
+
+def _is_unbounded_file_media_read_tool(tool: ToolMetrics) -> bool:
+    if not tool.has_object_schema or tool.schema_unresolved:
+        return False
+    if not _is_file_media_read_name(tool.name):
+        return False
+    names = tool.bound_hint_names or tool.param_names
+    return not any(_is_file_read_bounding_param(param) for param in names)
+
+
+def _is_binary_media_mime(mime_type: str | None) -> bool:
+    if not mime_type:
+        return False
+    base = mime_type.split(";", 1)[0].strip().lower()
+    return base.startswith(_BINARY_MEDIA_MIME_PREFIXES) or base in _BINARY_MEDIA_MIME_EXACT
+
+
+def _is_file_or_media_resource(resource: ResourceMetrics) -> bool:
+    return resource.uri.lower().startswith("file://") or _is_binary_media_mime(resource.mime_type)
+
+
+def _effective_resource_wire_bytes(size_bytes: int, mime_type: str | None) -> tuple[int, bool]:
+    """Return transport wire size in bytes and whether base64 expansion was applied."""
+    if _is_binary_media_mime(mime_type):
+        return ((size_bytes + 2) // 3) * 4, True
+    return size_bytes, False
+
+
 def _is_unbounded_bulk_retrieval_tool(tool: ToolMetrics) -> bool:
     if not tool.has_object_schema or tool.schema_unresolved:
+        return False
+    if _is_file_media_read_name(tool.name):
         return False
     if not _is_bulk_retrieval_name(tool.name, tool.required_param_names):
         return False
@@ -168,18 +342,20 @@ def audit_sources(
     thresholds: BudgetThresholds | None = None,
     tool_version: str = __version__,
 ) -> AuditReport:
-    """Evaluate MTB001-MTB008 over pre-parsed MCP sources and build an AuditReport."""
+    """Evaluate MTB001-MTB009 over pre-parsed MCP sources and build an AuditReport."""
     th = thresholds or BudgetThresholds()
 
     raw_tools: list[ToolMetrics] = []
     server_configs: list[ServerConfigOverhead] = []
     raw_skill_groups: list[SkillGroupMetrics] = []
+    raw_resources: list[ResourceMetrics] = []
     all_servers: list[str] = []
 
     for src in sources:
         raw_tools.extend(src.tools)
         server_configs.extend(src.server_configs)
         raw_skill_groups.extend(src.skill_groups)
+        raw_resources.extend(src.resources)
         all_servers.extend(src.server_names)
 
     findings: list[Finding] = []
@@ -295,6 +471,24 @@ def audit_sources(
             )
             _record_tool_sev(idx, spec.default_severity)
 
+        if _is_enabled("MTB009", th) and _is_unbounded_file_media_read_tool(tool):
+            spec = RULES_BY_ID["MTB009"]
+            findings.append(
+                Finding(
+                    rule_id="MTB009",
+                    severity=spec.default_severity,
+                    message=(
+                        "Unbounded file/media read tool schema has no size or range cap parameter."
+                    ),
+                    path=tool.source_path,
+                    tool_name=tool.name,
+                    server_name=tool.server,
+                    remediation=spec.remediation,
+                    evidence=f"params={tool.param_count}",
+                )
+            )
+            _record_tool_sev(idx, spec.default_severity)
+
     # Cross-tool / cross-server duplicate tool names (MTB005)
     if _is_enabled("MTB005", th):
         spec = RULES_BY_ID["MTB005"]
@@ -380,19 +574,104 @@ def audit_sources(
         key=lambda g: (-g.tokens, -g.skill_count, g.connector.lower(), g.source_path)
     )
 
+    # MCP resource transport-size and missing-size audit (MTB009 Check B)
+    scored_resources: list[ResourceMetrics] = []
+    for res in raw_resources:
+        res_status = "OK"
+        if _is_enabled("MTB009", th):
+            spec = RULES_BY_ID["MTB009"]
+            if res.declared_size_bytes is not None:
+                wire_bytes, is_base64 = _effective_resource_wire_bytes(
+                    res.declared_size_bytes, res.mime_type
+                )
+                if wire_bytes > th.max_resource_bytes:
+                    if is_base64:
+                        res_msg = (
+                            f"Resource '{res.name}' ({res.declared_size_bytes:,} bytes, "
+                            f"~{wire_bytes:,} bytes base64 wire) exceeds "
+                            f"--max-resource-bytes limit {th.max_resource_bytes:,}."
+                        )
+                        res_ev = (
+                            f"size_bytes={res.declared_size_bytes}, "
+                            f"wire_bytes={wire_bytes}, encoding=base64, "
+                            f"max_resource_bytes={th.max_resource_bytes}"
+                        )
+                    else:
+                        res_msg = (
+                            f"Resource '{res.name}' ({res.declared_size_bytes:,} bytes) "
+                            f"exceeds --max-resource-bytes limit {th.max_resource_bytes:,}."
+                        )
+                        res_ev = (
+                            f"size_bytes={res.declared_size_bytes}, "
+                            f"wire_bytes={wire_bytes}, "
+                            f"max_resource_bytes={th.max_resource_bytes}"
+                        )
+                    findings.append(
+                        Finding(
+                            rule_id="MTB009",
+                            severity=spec.default_severity,
+                            message=redact_text(res_msg),
+                            path=res.source_path,
+                            tool_name=None,
+                            server_name=res.server,
+                            remediation=spec.remediation,
+                            evidence=res_ev,
+                            resource_name=res.name,
+                        )
+                    )
+                    res_status = "WARN"
+            elif not res.is_template and _is_file_or_media_resource(res):
+                findings.append(
+                    Finding(
+                        rule_id="MTB009",
+                        severity=spec.default_severity,
+                        message=redact_text(
+                            f"Resource '{res.name}' omits 'size' metadata, risking unbounded "
+                            "resources/read transport disconnects."
+                        ),
+                        path=res.source_path,
+                        tool_name=None,
+                        server_name=res.server,
+                        remediation=spec.remediation,
+                        evidence=(
+                            f"uri={res.uri}, mime_type={res.mime_type or 'unknown'}, "
+                            "size_bytes=unknown"
+                        ),
+                        resource_name=res.name,
+                    )
+                )
+                res_status = "WARN"
+        scored_resources.append(replace(res, status=res_status))
+
+    scored_resources.sort(
+        key=lambda r: (
+            0 if r.status != "OK" else 1,
+            -(r.declared_size_bytes if r.declared_size_bytes is not None else -1),
+            -r.tokens,
+            r.name.lower(),
+            r.uri.lower(),
+            r.source_path,
+        )
+    )
+
     total_tool_tokens = sum(t.tokens for t in scored_tools)
     total_config_tokens = sum(c.tokens for c in server_configs)
     total_skill_tokens = sum(g.tokens for g in scored_skill_groups)
-    total_tokens = total_tool_tokens + total_config_tokens + total_skill_tokens
+    total_resource_tokens = sum(r.tokens for r in scored_resources)
+    total_tokens = (
+        total_tool_tokens + total_config_tokens + total_skill_tokens + total_resource_tokens
+    )
     total_json_bytes = (
         sum(t.json_bytes for t in scored_tools)
         + sum(c.json_bytes for c in server_configs)
         + sum(g.json_bytes for g in scored_skill_groups)
+        + sum(r.json_bytes for r in scored_resources)
     )
     total_chars = (
         sum(t.char_count for t in scored_tools)
         + sum(c.char_count for c in server_configs)
         + sum(g.char_count for g in scored_skill_groups)
+        + sum(r.char_count for r in scored_resources)
     )
     servers_count = len(dict.fromkeys(all_servers))
     context_share_pct = round((total_tokens / th.context_window) * 100.0, 2)
@@ -487,6 +766,8 @@ def audit_sources(
         context_share_pct=context_share_pct,
         skill_groups=tuple(scored_skill_groups),
         total_skill_tokens=total_skill_tokens,
+        resources=tuple(scored_resources),
+        total_resource_tokens=total_resource_tokens,
     )
 
 

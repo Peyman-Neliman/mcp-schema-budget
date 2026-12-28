@@ -63,6 +63,7 @@ class BudgetThresholds:
     disabled_rules: frozenset[str] = frozenset()
     max_skills_per_connector: int = 10
     max_skill_tokens: int = 1500
+    max_resource_bytes: int = 10_485_760
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,23 @@ class SkillGroupMetrics:
 
 
 @dataclass(frozen=True)
+class ResourceMetrics:
+    """Token, metadata, and transport-size metrics for an MCP resource or template."""
+
+    name: str
+    uri: str
+    server: str
+    source_path: str
+    mime_type: str | None
+    declared_size_bytes: int | None
+    is_template: bool
+    tokens: int
+    json_bytes: int
+    char_count: int
+    status: str = "OK"
+
+
+@dataclass(frozen=True)
 class ServerConfigOverhead:
     """Sanitized static config overhead metrics for a single mcpServers entry."""
 
@@ -120,7 +138,7 @@ class ServerConfigOverhead:
 
 @dataclass(frozen=True)
 class ParsedSource:
-    """Parsed tools, static server configs, and/or connector skills from one JSON file."""
+    """Parsed tools, resources, static server configs, and/or connector skills from one file."""
 
     path: str
     format_kind: str
@@ -129,6 +147,7 @@ class ParsedSource:
     server_configs: tuple[ServerConfigOverhead, ...] = ()
     server_names: tuple[str, ...] = ()
     skill_groups: tuple[SkillGroupMetrics, ...] = ()
+    resources: tuple[ResourceMetrics, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,13 +162,14 @@ class Finding:
     server_name: str | None = None
     remediation: str = ""
     evidence: str | None = None
+    resource_name: str | None = None
 
     def sort_key(self) -> tuple[int, str, str, str, str]:
         return (
             self.severity.rank,
             self.rule_id,
             self.path.lower(),
-            (self.tool_name or self.server_name or "").lower(),
+            (self.tool_name or self.resource_name or self.server_name or "").lower(),
             self.message.lower(),
         )
 
@@ -174,6 +194,8 @@ class AuditReport:
     context_share_pct: float
     skill_groups: tuple[SkillGroupMetrics, ...] = ()
     total_skill_tokens: int = 0
+    resources: tuple[ResourceMetrics, ...] = ()
+    total_resource_tokens: int = 0
 
     @property
     def error_count(self) -> int:

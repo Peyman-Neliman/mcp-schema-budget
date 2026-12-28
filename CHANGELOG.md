@@ -5,6 +5,19 @@ All notable changes to `mcp-schema-budget` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-28
+
+### Added
+- Rule `MTB009` (`WARNING` default, `FAIL` under `--strict`, category `resources`): flags unbounded file/media/binary read tools (`read_media_file`, `read_file`, `read_multiple_files`, `read_binary*`, `read_image*`, `read_audio*`, `read_video*`, `get_file_contents`, `load_file*`, `download_file*`) missing a size/range cap (`max_bytes`, `head`/`tail`, `start_line`/`end_line`, `byte_offset`/`length`, `chunk_size`, `range`, etc.), and audits MCP resources for transport-limit overflows (with base64 wire expansion `((size + 2) // 3) * 4` for binary/media MIME types) or missing `size` metadata on concrete `file://` and media/binary resources.
+- CLI threshold flag `--max-resource-bytes N` (default: `10485760` = 10 MiB, matching the MCP stdio transport limit) with positive-integer validation (exit code `2` on invalid values).
+- Read-only parser support for MCP `resources/list` and `resourceTemplates` across top-level `{"resources": [...]}`, `{"resourceTemplates": [...]}`, JSON-RPC 2.0 `result.resources` / `result.resourceTemplates` envelopes (standalone or alongside `tools`), and nested `servers.<name>` / `mcpServers.<name>` entries, staying lenient on unrelated non-list `"resources"` keys in mixed configs.
+- Conditional `RESOURCE` summary table in `table` output (rendered only when resources are present), plus additive `resources`, `summary.resources_count`, `summary.total_resource_tokens`, `sources[].resources_count`, `findings[].resource_name`, and `thresholds.max_resource_bytes` fields in JSON output and `MTB009` rule/property metadata in SARIF 2.1.0.
+- Synthetic `examples/unbounded_resources.json` fixture demonstrating `MTB009` across unbounded `read_media_file`, bounded `read_file` (`head`/`tail`), an 8 MiB `image/png` resource exceeding 10 MiB over base64 wire encoding, a `file://` binary resource missing `size`, and a bounded `text/plain` resource.
+- Pre-storage sanitization and redaction of resource `uri`, `name`, and `mime_type` covering `file:///C:/Users/<name>/...`, `file://///wsl$/<distro>/home/<name>/...`, admin-share URIs, percent-encoded drive letters, query-string secret/signature parameters, and ANSI ESC/Unicode bidi control characters across `table`, `json`, and `sarif`.
+
+### Changed
+- Upgrade note: `--strict` CI pipelines can newly fail (`exit 1`) on `MTB009` warnings for unbounded file/media read tools or oversized/unsized MCP resources; pass `--disable MTB009` to retain the v0.2.0 gate while adding size/range caps. JSON reports remain backward-compatible under `schema_version` `1.0` (additive keys only; `total_resource_tokens` is `0` for tool-only inputs).
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

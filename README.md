@@ -5,7 +5,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/blob/main/pyproject.toml)
 
-**Offline, read-only CLI auditing MCP `tools/list` JSON, server configs, and connector skill manifests for token bloat, unbounded retrieval schemas, and context budget thresholds.**
+**Offline, read-only CLI auditing MCP `tools/list`, `resources/list`, server configs, and connector skill manifests for token bloat, unbounded retrieval/file-read schemas, and transport budget thresholds.**
 
 ![mcp-schema-budget terminal demo](https://raw.githubusercontent.com/Peyman-Neliman/mcp-schema-budget/main/examples/demo.gif)
 
@@ -18,9 +18,10 @@ Every enabled Model Context Protocol (MCP) server and connector injects its `too
 - A handful of monolithic "mega-tools" with 15+ parameters, deep JSON Schema nesting, and prose-length descriptions can silently burn **4,000–25,000+ tokens** before the user types a single word.
 - Connectors and plugins auto-injecting 20–90 skills can silently add **1,500–3,000+ tokens** per session even when individual tools look lean.
 - Unbounded bulk-retrieval tools (`list_*`, `search_*`, `query_*`, `export_*`) missing `limit`/`page_size`/`cursor` parameters invite runaway response payloads, while duplicate tool names degrade model tool-selection reliability.
+- Unbounded file/media read tools (`read_media_file`, `read_file` without `head`/`tail` or `max_bytes`) and oversized or unsized MCP resources (for example, an 8 MiB `image/png` expanding to ~10.67 MiB in base64) can sever stdio MCP connections over the 10 MiB transport limit.
 - CI pipelines rarely enforce token budgets on MCP tool definitions until latency and context-window costs spike in production.
 
-`mcp-schema-budget` audits MCP JSON exports, `mcpServers` configs, and connector skill manifests **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
+`mcp-schema-budget` audits MCP JSON exports (`tools/list`, `resources/list`, `resourceTemplates`), `mcpServers` configs, and connector skill manifests **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
 
 ---
 
@@ -49,6 +50,9 @@ mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 # Audit auto-injected connector skills and unbounded bulk-retrieval schemas strictly
 mcp-schema-budget audit examples/connector_skills.json --strict
 
+# Audit unbounded file/media read tools and MCP resources against the 10 MiB transport cap
+mcp-schema-budget audit examples/unbounded_resources.json --strict
+
 # Audit multiple files (including mcpServers config JSON) and show only the top 5 heaviest tools
 mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json --top 5
 
@@ -56,7 +60,7 @@ mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json 
 mcp-schema-budget audit examples/bloated_tools.json --format json
 mcp-schema-budget audit examples/bloated_tools.json --format sarif --strict
 
-# List all built-in diagnostic rules (MTB001-MTB008)
+# List all built-in diagnostic rules (MTB001-MTB009)
 mcp-schema-budget rules
 ```
 
@@ -64,10 +68,11 @@ mcp-schema-budget rules
 
 | Format | JSON Structure | What Is Audited |
 | :--- | :--- | :--- |
-| Raw `tools/list` | `{"tools": [...]}` | Every tool's tokens, bytes, chars, parameters, nesting depth, descriptions, and pagination bounds |
-| JSON-RPC 2.0 envelope | `{"jsonrpc": "2.0", "result": {"tools": [...]}}` | Unwraps `result.tools` automatically |
-| Multi-server catalog | `{"servers": {"name": {"tools": [...], "skills": [...]}}}` | Per-server breakdown, cross-server duplicates, and optional nested server skills |
-| MCP server config | `{"mcpServers": {"name": {...}}}` | Server count, sanitized static registration overhead, and optional nested skills (never prints secrets) |
+| Raw `tools/list` | `{"tools": [...]}` | Every tool's tokens, bytes, chars, parameters, nesting depth, descriptions, and pagination/file-read bounds |
+| Raw `resources/list` & templates | `{"resources": [...]}` / `{"resourceTemplates": [...]}` | Resource metadata tokens, declared vs base64 wire size against `--max-resource-bytes`, and missing `size` on `file://`/media URIs |
+| JSON-RPC 2.0 envelope | `{"jsonrpc": "2.0", "result": {"tools": [...], "resources": [...]}}` | Unwraps `result.tools`, `result.resources`, and `result.resourceTemplates` automatically |
+| Multi-server catalog | `{"servers": {"name": {"tools": [...], "resources": [...], "skills": [...]}}}` | Per-server breakdown, cross-server duplicates, nested resources, and optional server skills |
+| MCP server config | `{"mcpServers": {"name": {...}}}` | Server count, sanitized static registration overhead, and optional nested skills/resources (never prints secrets) |
 | Connector / plugin skills | `{"connectors": {...}}`, `{"plugins": {...}}`, `{"skills": [...]}` | Per-connector skill count, token overhead, disabled status, and combined skill token caps |
 
 ### Exit Codes
@@ -92,7 +97,7 @@ mcp-schema-budget audit examples/lean_tools.json
 
 <!-- verify-cli: audit examples/lean_tools.json -->
 ```text
-mcp-schema-budget v0.2.0 | files=1 | servers=1 | tools=3 | tokens=296/4,000 (0.23% of 128k ctx)
+mcp-schema-budget v0.3.0 | files=1 | servers=1 | tools=3 | tokens=296/4,000 (0.23% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL            SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -112,7 +117,7 @@ mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 
 <!-- verify-cli: audit examples/bloated_tools.json --max-total-tokens 600 -->
 ```text
-mcp-schema-budget v0.2.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
+mcp-schema-budget v0.3.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL                      SERVER     TOKENS  PARAMS  DEPTH   BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -144,7 +149,7 @@ mcp-schema-budget audit examples/connector_skills.json --strict
 
 <!-- verify-cli: audit examples/connector_skills.json --strict -->
 ```text
-mcp-schema-budget v0.2.0 | files=1 | servers=1 | tools=2 | skills=36 | tokens=1,746/4,000 (1.36% of 128k ctx)
+mcp-schema-budget v0.3.0 | files=1 | servers=1 | tools=2 | skills=36 | tokens=1,746/4,000 (1.36% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL              SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -169,7 +174,41 @@ WARNING   MTB008  list_all_tickets  Unbounded bulk-retrieval tool schema has no 
 FAIL (strict): 1,746/4,000 tokens (1.36% of 128k ctx) | 0 error(s), 2 warning(s).
 ```
 
-### 4. Built-In Diagnostic Rules (`rules`)
+### 4. Unbounded File/Media Reads & MCP Resources (`FAIL (strict)`, `exit 1`)
+
+```powershell
+mcp-schema-budget audit examples/unbounded_resources.json --strict
+```
+
+<!-- verify-cli: audit examples/unbounded_resources.json --strict -->
+```text
+mcp-schema-budget v0.3.0 | files=1 | servers=1 | tools=2 | resources=3 | tokens=324/4,000 (0.25% of 128k ctx)
+------------------------------------------------------------------------------
+TOOL             SERVER      TOKENS  PARAMS  DEPTH  BYTES  STATUS
+------------------------------------------------------------------------------
+read_file        filesystem     109       3      1    431  OK
+read_media_file  filesystem      65       1      1    271  WARN
+------------------------------------------------------------------------------
+TOTAL            1 server       324       4      1  1,241  WARN
+
+---------------------------------------------------------------------------------------
+RESOURCE               SERVER      MIME                      SIZE_BYTES  TOKENS  STATUS
+---------------------------------------------------------------------------------------
+dashboard_capture.png  filesystem  image/png                  8,388,608      54  WARN
+raw_dump.bin           filesystem  application/octet-stream     unknown      48  WARN
+release_notes.txt      filesystem  text/plain                     4,096      48  OK
+---------------------------------------------------------------------------------------
+
+SEVERITY  RULE    TARGET                 MESSAGE
+----------------------------------------------------------------------------------------------------------------
+WARNING   MTB009  dashboard_capture.png  Resource 'dashboard_capture.png' (8,388,608 bytes, ~11,184,812 bytes base64 wire) exceeds --max-resource-bytes limit 10,485,760.
+WARNING   MTB009  raw_dump.bin           Resource 'raw_dump.bin' omits 'size' metadata, risking unbounded resources/read transport disconnects.
+WARNING   MTB009  read_media_file        Unbounded file/media read tool schema has no size or range cap parameter.
+----------------------------------------------------------------------------------------------------------------
+FAIL (strict): 324/4,000 tokens (0.25% of 128k ctx) | 0 error(s), 3 warning(s).
+```
+
+### 5. Built-In Diagnostic Rules (`rules`)
 
 ```powershell
 mcp-schema-budget rules
@@ -187,6 +226,7 @@ MTB005  WARNING   hygiene     Duplicate tool name or missing description
 MTB006  WARNING   context     High context-window share consumed by tool schemas
 MTB007  WARNING   skills      Auto-injected connector or plugin skills exceed budget
 MTB008  WARNING   payload     Unbounded bulk-retrieval tool schema missing limit parameter
+MTB009  WARNING   resources   Unbounded file/media read tool or oversized MCP resource
 ```
 
 ---
@@ -195,7 +235,7 @@ MTB008  WARNING   payload     Unbounded bulk-retrieval tool schema missing limit
 
 | Rule | Default Severity | Threshold Flag(s) | Default | What It Checks |
 | :---: | :---: | :--- | :---: | :--- |
-| `MTB001` | `ERROR` | `--max-total-tokens` | `4000` | Combined estimated tokens across all audited tools, server configs, and connector skills |
+| `MTB001` | `ERROR` | `--max-total-tokens` | `4000` | Combined estimated tokens across all audited tools, resources, server configs, and connector skills |
 | `MTB002` | `ERROR` | `--max-tool-tokens` | `500` | Single tool definition exceeding per-tool token cap |
 | `MTB003` | `WARNING` | `--max-desc-chars` | `300` | Verbose tool or parameter descriptions exceeding character cap |
 | `MTB004` | `WARNING` | `--max-params`, `--max-depth` | `12`, `4` | Excessive top-level parameters or deeply nested JSON Schema |
@@ -203,6 +243,7 @@ MTB008  WARNING   payload     Unbounded bulk-retrieval tool schema missing limit
 | `MTB006` | `WARNING` | `--context-window`, `--max-context-pct` | `128000`, `5.0%` | High share of the target context window consumed by tool schemas |
 | `MTB007` | `WARNING` | `--max-skills-per-connector`, `--max-skill-tokens` | `10`, `1500` | Auto-injected connector/plugin skills exceeding count or token caps (individually or combined) |
 | `MTB008` | `WARNING` | — | — | Bulk-retrieval tool schemas (`list_*`, `search_*`, `query_*`, `export_*`, etc.) missing limit or pagination parameters |
+| `MTB009` | `WARNING` | `--max-resource-bytes` | `10485760` (10 MiB) | Unbounded file/media read tools (`read_media_file`, `read_file`, etc.) missing size/range caps, oversized MCP resources (base64-adjusted for binary/media MIME types), or concrete `file://`/media resources omitting `size` |
 
 ---
 
@@ -230,7 +271,8 @@ Because it requires zero external tokenizer files or API calls, estimates are 10
 
 - **`v0.1.0`:** Core `audit`, `rules`, and `version` CLI; raw `tools/list`, JSON-RPC 2.0, multi-server catalog, and `mcpServers` config support; deterministic offline estimator; `MTB001`–`MTB006`; `table`/`json`/`sarif` outputs.
 - **`v0.2.0`:** Connector/plugin skill token budget auditing (`MTB007`), unbounded bulk-retrieval payload auditing (`MTB008`), bounded 5 MiB reads, and UTF-16 BOM guidance.
-- **`v0.3.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
+- **`v0.3.0`:** MCP `resources/list` & `resourceTemplates` parsing, unbounded file/media read & resource transport-limit auditing (`MTB009`, `--max-resource-bytes`, base64 wire expansion), and URI/WSL/query-string redaction hardening.
+- **`v0.4.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
 - **`v0.5.0`:** Optional config file (`mcp-schema-budget.toml`) for per-server budgets, allowlists, and custom provider framing profiles.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON contract and long-term SemVer guarantee.
 

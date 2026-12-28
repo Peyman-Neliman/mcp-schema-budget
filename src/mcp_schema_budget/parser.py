@@ -1,4 +1,4 @@
-"""Read-only, UTF-8 BOM-safe parsers for MCP tools/list JSON, configs, and skills."""
+"""Read-only, UTF-8 BOM-safe parsers for MCP tools/list, resources/list, configs, and skills."""
 
 from __future__ import annotations
 
@@ -13,11 +13,12 @@ from mcp_schema_budget.models import (
     BudgetThresholds,
     InputError,
     ParsedSource,
+    ResourceMetrics,
     ServerConfigOverhead,
     SkillGroupMetrics,
     ToolMetrics,
 )
-from mcp_schema_budget.redactor import redact_args, redact_path, redact_text
+from mcp_schema_budget.redactor import redact_args, redact_path, redact_text, sanitize_output
 from mcp_schema_budget.tokenizer import estimate_json_tokens
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MiB read safety bound
@@ -44,6 +45,11 @@ _MAX_SCOPE_NODES = 32
 def _display_path(path: Path) -> str:
     """Return a clean, redacted forward-slash path for deterministic output."""
     return redact_text(redact_path(str(path))).replace("\\", "/")
+
+
+def _clean_resource_text(text: str) -> str:
+    """Redact secrets/home paths and strip terminal/bidi controls and line breaks."""
+    return sanitize_output(redact_text(text.strip())).replace("\n", "?").replace("\t", " ")
 
 
 def _safe_basename(command: str) -> str:
@@ -273,6 +279,119 @@ def _parse_tools_array(
         )
         for idx, item in enumerate(raw_tools)
     ]
+
+
+def _parse_resource_item(
+    raw_resource: Any,
+    *,
+    server_name: str,
+    source_path: str,
+    index: int,
+    is_template: bool,
+) -> ResourceMetrics:
+    kind_label = "resourceTemplate" if is_template else "resource"
+    if not isinstance(raw_resource, dict):
+        raise InputError(
+            f"Invalid {kind_label} entry #{index + 1} in {source_path}: expected JSON object."
+        )
+
+    if is_template:
+        raw_uri = (
+            raw_resource.get("uriTemplate")
+            or raw_resource.get("uri_template")
+            or raw_resource.get("uri")
+        )
+        uri_field = "uriTemplate"
+    else:
+        raw_uri = raw_resource.get("uri")
+        uri_field = "uri"
+
+    if not isinstance(raw_uri, str) or not raw_uri.strip():
+        raise InputError(
+            f"Invalid {kind_label} entry #{index + 1} in {source_path}: "
+            f"missing non-empty string '{uri_field}'."
+        )
+
+    clean_uri = _clean_resource_text(raw_uri)
+    raw_name = raw_resource.get("name")
+    clean_name = (
+        _clean_resource_text(raw_name)
+        if isinstance(raw_name, str) and raw_name.strip()
+        else clean_uri
+    )
+    clean_server = _clean_resource_text(server_name or "default") or "default"
+
+    raw_mime = raw_resource.get("mimeType")
+    if raw_mime is None and "mime_type" in raw_resource:
+        raw_mime = raw_resource.get("mime_type")
+    clean_mime = (
+        _clean_resource_text(raw_mime) if isinstance(raw_mime, str) and raw_mime.strip() else None
+    )
+
+    raw_size = raw_resource.get("size")
+    declared_size_bytes = (
+        raw_size
+        if isinstance(raw_size, int) and not isinstance(raw_size, bool) and raw_size >= 0
+        else None
+    )
+
+    estimate = estimate_json_tokens(raw_resource)
+    return ResourceMetrics(
+        name=clean_name,
+        uri=clean_uri,
+        server=clean_server,
+        source_path=source_path,
+        mime_type=clean_mime,
+        declared_size_bytes=declared_size_bytes,
+        is_template=is_template,
+        tokens=estimate.tokens,
+        json_bytes=estimate.json_bytes,
+        char_count=estimate.char_count,
+    )
+
+
+def _parse_resources_array(
+    raw_resources: Any,
+    *,
+    server_name: str,
+    source_path: str,
+    is_template: bool,
+) -> list[ResourceMetrics]:
+    field_name = "resourceTemplates" if is_template else "resources"
+    if not isinstance(raw_resources, list):
+        raise InputError(f"Invalid '{field_name}' field in {source_path}: expected JSON array.")
+    return [
+        _parse_resource_item(
+            item,
+            server_name=server_name,
+            source_path=source_path,
+            index=idx,
+            is_template=is_template,
+        )
+        for idx, item in enumerate(raw_resources)
+    ]
+
+
+def _parse_resources_array_leniently(
+    raw_resources: Any,
+    *,
+    server_name: str,
+    source_path: str,
+    is_template: bool,
+    lenient: bool,
+) -> list[ResourceMetrics] | None:
+    """Parse a resources array; skip unrelated/malformed shapes when `lenient` is set."""
+    try:
+        return _parse_resources_array(
+            raw_resources,
+            server_name=server_name,
+            source_path=source_path,
+            is_template=is_template,
+        )
+    except InputError:
+        if lenient:
+            return None
+        raise
 
 
 def _is_entry_disabled(cfg: dict[str, Any]) -> bool:
@@ -538,6 +657,7 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
     server_configs: list[ServerConfigOverhead] = []
     server_names: list[str] = []
     skill_groups: list[SkillGroupMetrics] = []
+    resources: list[ResourceMetrics] = []
     kinds_found: list[str] = []
 
     if isinstance(data, list):
@@ -559,7 +679,7 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
             else default_server
         )
 
-        # 1. JSON-RPC 2.0 envelope: {"jsonrpc": "2.0", "result": {"tools": [...]}}
+        # 1. JSON-RPC 2.0 envelope: {"jsonrpc": "2.0", "result": {"tools"|"resources"|...}}
         if "jsonrpc" in data:
             if "error" in data and "result" not in data:
                 err_obj = data.get("error")
@@ -570,17 +690,43 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                 )
                 raise InputError(f"JSON-RPC error envelope in {disp}: {err_msg}")
             result = data.get("result")
-            if not isinstance(result, dict) or "tools" not in result:
-                raise InputError(f"JSON-RPC envelope in {disp} is missing a 'result.tools' array.")
-            kinds_found.append("jsonrpc_tools_list")
-            tools.extend(
-                _parse_tools_array(
-                    result["tools"],
-                    server_name=resolved_server,
-                    source_path=disp,
-                    thresholds=active_thresholds,
+            if not isinstance(result, dict) or not any(
+                key in result for key in ("tools", "resources", "resourceTemplates")
+            ):
+                raise InputError(
+                    f"JSON-RPC envelope in {disp} is missing a 'result.tools', "
+                    "'result.resources', or 'result.resourceTemplates' array."
                 )
-            )
+            if "tools" in result:
+                kinds_found.append("jsonrpc_tools_list")
+                tools.extend(
+                    _parse_tools_array(
+                        result["tools"],
+                        server_name=resolved_server,
+                        source_path=disp,
+                        thresholds=active_thresholds,
+                    )
+                )
+            if "resources" in result:
+                kinds_found.append("jsonrpc_resources_list")
+                resources.extend(
+                    _parse_resources_array(
+                        result["resources"],
+                        server_name=resolved_server,
+                        source_path=disp,
+                        is_template=False,
+                    )
+                )
+            if "resourceTemplates" in result:
+                kinds_found.append("jsonrpc_resource_templates_list")
+                resources.extend(
+                    _parse_resources_array(
+                        result["resourceTemplates"],
+                        server_name=resolved_server,
+                        source_path=disp,
+                        is_template=True,
+                    )
+                )
             server_names.append(resolved_server)
 
         # 2. Raw tools/list response: {"tools": [...]}
@@ -645,6 +791,31 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                         )
                         handled = True
 
+                    srv_result = srv_payload.get("result")
+                    if isinstance(srv_result, dict):
+                        if "resources" in srv_result:
+                            srv_rpc_res = _parse_resources_array_leniently(
+                                srv_result["resources"],
+                                server_name=clean_srv,
+                                source_path=disp,
+                                is_template=False,
+                                lenient=handled,
+                            )
+                            if srv_rpc_res is not None:
+                                resources.extend(srv_rpc_res)
+                                handled = True
+                        if "resourceTemplates" in srv_result:
+                            srv_rpc_tmpls = _parse_resources_array_leniently(
+                                srv_result["resourceTemplates"],
+                                server_name=clean_srv,
+                                source_path=disp,
+                                is_template=True,
+                                lenient=handled,
+                            )
+                            if srv_rpc_tmpls is not None:
+                                resources.extend(srv_rpc_tmpls)
+                                handled = True
+
                     if "skills" in srv_payload:
                         srv_group = _parse_skill_group_leniently(
                             srv_payload["skills"],
@@ -657,17 +828,41 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                             skill_groups.append(srv_group)
                         handled = True
 
+                    if "resources" in srv_payload:
+                        srv_res = _parse_resources_array_leniently(
+                            srv_payload["resources"],
+                            server_name=clean_srv,
+                            source_path=disp,
+                            is_template=False,
+                            lenient=handled,
+                        )
+                        if srv_res is not None:
+                            resources.extend(srv_res)
+                            handled = True
+
+                    if "resourceTemplates" in srv_payload:
+                        srv_tmpls = _parse_resources_array_leniently(
+                            srv_payload["resourceTemplates"],
+                            server_name=clean_srv,
+                            source_path=disp,
+                            is_template=True,
+                            lenient=handled,
+                        )
+                        if srv_tmpls is not None:
+                            resources.extend(srv_tmpls)
+                            handled = True
+
                     if not handled:
                         raise InputError(
                             f"Unsupported server entry '{clean_srv}' in {disp}: expected 'tools' "
-                            "array, JSON-RPC 'result.tools', 'skills', or server config "
-                            "('command'/'url')."
+                            "array, JSON-RPC 'result.tools', 'resources', 'skills', or server "
+                            "config ('command'/'url')."
                         )
                 else:
                     raise InputError(
                         f"Unsupported server entry '{clean_srv}' in {disp}: expected 'tools' "
-                        "array, JSON-RPC 'result.tools', 'skills', or server config "
-                        "('command'/'url')."
+                        "array, JSON-RPC 'result.tools', 'resources', 'skills', or server "
+                        "config ('command'/'url')."
                     )
 
         # 4. MCP server config JSON: {"mcpServers": {...}}
@@ -690,6 +885,27 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
                     )
                     if cfg_group is not None:
                         skill_groups.append(cfg_group)
+                if isinstance(srv_cfg, dict) and not cfg_overhead.disabled:
+                    if "resources" in srv_cfg:
+                        cfg_res = _parse_resources_array_leniently(
+                            srv_cfg["resources"],
+                            server_name=cfg_overhead.server,
+                            source_path=disp,
+                            is_template=False,
+                            lenient=True,
+                        )
+                        if cfg_res is not None:
+                            resources.extend(cfg_res)
+                    if "resourceTemplates" in srv_cfg:
+                        cfg_tmpls = _parse_resources_array_leniently(
+                            srv_cfg["resourceTemplates"],
+                            server_name=cfg_overhead.server,
+                            source_path=disp,
+                            is_template=True,
+                            lenient=True,
+                        )
+                        if cfg_tmpls is not None:
+                            resources.extend(cfg_tmpls)
 
         # Files that already carry tools or server configs (all v0.1.1 inputs) treat a
         # malformed skills/connectors/plugins key as unrelated data instead of failing.
@@ -736,10 +952,39 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
             kinds_found.append(map_field)
             skill_groups.extend(map_groups)
 
+        # 7. Top-level MCP resources/list and resourceTemplates arrays
+        has_non_resource_content = bool(kinds_found or tools or server_configs or skill_groups)
+        if "resources" in data:
+            top_res = _parse_resources_array_leniently(
+                data["resources"],
+                server_name=resolved_server,
+                source_path=disp,
+                is_template=False,
+                lenient=has_non_resource_content,
+            )
+            if top_res is not None:
+                kinds_found.append("resources")
+                resources.extend(top_res)
+                server_names.append(resolved_server)
+
+        if "resourceTemplates" in data:
+            top_tmpls = _parse_resources_array_leniently(
+                data["resourceTemplates"],
+                server_name=resolved_server,
+                source_path=disp,
+                is_template=True,
+                lenient=has_non_resource_content,
+            )
+            if top_tmpls is not None:
+                kinds_found.append("resource_templates")
+                resources.extend(top_tmpls)
+                server_names.append(resolved_server)
+
         if not kinds_found:
             raise InputError(
-                f"Unsupported MCP JSON format in {disp}: expected 'tools', JSON-RPC "
-                "'result.tools', 'servers', 'mcpServers', 'skills', 'connectors', or 'plugins'."
+                f"Unsupported MCP JSON format in {disp}: expected 'tools', 'resources', "
+                "'resourceTemplates', JSON-RPC 'result.tools'/'result.resources', 'servers', "
+                "'mcpServers', 'skills', 'connectors', or 'plugins'."
             )
     else:
         raise InputError(f"Unsupported JSON root type in {disp}: expected object or array.")
@@ -754,4 +999,5 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
         server_configs=tuple(server_configs),
         server_names=unique_servers,
         skill_groups=tuple(skill_groups),
+        resources=tuple(resources),
     )
