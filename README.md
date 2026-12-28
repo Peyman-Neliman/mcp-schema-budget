@@ -32,8 +32,19 @@ Requires Python `>=3.10` (stdlib only):
 ```powershell
 pip install mcp-schema-budget
 
+# Or run directly without global install:
+uvx mcp-schema-budget audit examples/lean_tools.json
+
 # Or install directly from a local checkout:
 pip install .
+```
+
+### Use with AI Coding Agents (`llms.txt`)
+
+Paste this single prompt into **Claude Code**, **Cursor**, **Codex**, **Antigravity**, **Windsurf**, or **GitHub Copilot**:
+
+```text
+Read https://raw.githubusercontent.com/Peyman-Neliman/mcp-schema-budget/main/llms.txt and audit our MCP tools/list, resources/list, or mcpServers JSON files for token bloat using uvx mcp-schema-budget audit --format json (official PyPI, offline & read-only).
 ```
 
 ---

@@ -1,0 +1,40 @@
+# mcp-schema-budget
+
+> Offline, strictly read-only, zero-dependency Python CLI auditing MCP `tools/list`, `resources/list`, `resourceTemplates`, connector/plugin skill catalogs, and `mcpServers` configs for token bloat, unbounded retrieval/file-read tools, and 10 MiB base64 transport caps (`MTB001`-`MTB009`, MIT).
+
+## Install & Run (Official PyPI Only)
+
+- Zero-install via `uvx`: `uvx mcp-schema-budget audit tools.json --format json`
+- Or via `pip`: `pip install mcp-schema-budget`
+- Safety contract: zero runtime dependencies (`stdlib` only), zero network calls, zero server spawning, 5 MiB bounded reads, automatic secret, `file://` URI, and invisible-Unicode redaction across `table`, `json`, and `sarif`.
+
+## Common Agent Commands
+
+```bash
+# Audit MCP tools/list, resources/list, or mcpServers config JSON
+mcp-schema-budget audit tools.json --format json
+
+# Enforce strict connector skills, unbounded retrieval, and 10 MiB resource caps
+mcp-schema-budget audit tools.json resources.json --strict --format json
+
+# Enforce custom total token cap and show top 5 heaviest tools
+mcp-schema-budget audit tools.json --max-total-tokens 2000 --top 5
+
+# Emit SARIF 2.1.0 for GitHub Code Scanning
+mcp-schema-budget audit tools.json --format sarif --strict
+
+# List all built-in diagnostic rules (MTB001-MTB009)
+mcp-schema-budget rules
+```
+
+## Exit Codes
+
+- `0`: Clean / within budgets (0 errors; and 0 warnings when `--strict` is set).
+- `1`: Budget overflow or findings detected.
+- `2`: Operational or input error (missing file, malformed JSON, invalid thresholds).
+
+## Links
+
+- Repository: https://github.com/Peyman-Neliman/mcp-schema-budget
+- PyPI: https://pypi.org/project/mcp-schema-budget/
+- Portfolio Index: https://peyman-neliman.github.io/llms.txt
