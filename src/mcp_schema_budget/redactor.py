@@ -96,16 +96,31 @@ def redact_path(path_text: str) -> str:
     return out
 
 
+# Invisible "smuggling" characters (Unicode Tags, variation selectors supplement,
+# zero-width and filler characters) are dropped: an AI agent reading the report would
+# still see a hidden instruction smuggled into a tool, resource or connector name.
+_INVISIBLE_OUTPUT_RE = re.compile(
+    "[\u00ad\u180e\u200b-\u200d\u2060-\u2064\u3164\ufeff\uffa0"
+    "\U000e0000-\U000e007f\U000e0100-\U000e01ef]"
+)
+
+
+def strip_invisible_chars(text: str) -> str:
+    """Remove invisible smuggling and zero-width characters."""
+    return _INVISIBLE_OUTPUT_RE.sub("", text) if text else text
+
+
 def sanitize_output(text: str) -> str:
-    """Replace terminal control and bidi characters (keeping tab and newline) with '?'."""
-    return _UNSAFE_OUTPUT_RE.sub("?", text)
+    """Drop invisible characters; replace terminal and bidi controls (not tab/newline) with '?'."""
+    return _UNSAFE_OUTPUT_RE.sub("?", strip_invisible_chars(text))
 
 
 def redact_text(text: str) -> str:
     """Scrub user home paths and sensitive secret tokens from output messages."""
     if not text:
         return text
-    out = redact_path(text)
+    # Invisible characters inside a value would dodge the patterns below.
+    out = redact_path(strip_invisible_chars(text))
     out = _URL_CREDS_RE.sub(lambda m: f"{m.group(1)}{REDACTED}@", out)
     out = _QUERY_SIG_RE.sub(lambda m: f"{m.group(1)}{REDACTED}", out)
     out = _AUTH_SCHEME_RE.sub(lambda m: f"{m.group(1)} {REDACTED}", out)

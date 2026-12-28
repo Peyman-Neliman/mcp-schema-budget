@@ -8,6 +8,7 @@ import posixpath
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from mcp_schema_budget.models import (
     BudgetThresholds,
@@ -49,7 +50,13 @@ def _display_path(path: Path) -> str:
 
 def _clean_resource_text(text: str) -> str:
     """Redact secrets/home paths and strip terminal/bidi controls and line breaks."""
-    return sanitize_output(redact_text(text.strip())).replace("\n", "?").replace("\t", " ")
+    cleaned = text.strip()
+    if "%" in cleaned:
+        decoded = unquote(cleaned)
+        if redact_text(decoded) != decoded:
+            # A home path or secret hides behind percent-encoding: show the decoded, redacted form.
+            cleaned = decoded
+    return sanitize_output(redact_text(cleaned)).replace("\n", "?").replace("\t", " ")
 
 
 def _safe_basename(command: str) -> str:
@@ -650,6 +657,10 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
         raise InputError(
             f"Malformed JSON in {disp} at line {exc.lineno}, column {exc.colno}: "
             f"{redact_text(exc.msg)}"
+        ) from exc
+    except ValueError as exc:  # e.g. an integer beyond sys.get_int_max_str_digits()
+        raise InputError(
+            f"Malformed JSON in {disp}: value out of range (number too long to convert)."
         ) from exc
 
     default_server = redact_text(path.stem or "default")

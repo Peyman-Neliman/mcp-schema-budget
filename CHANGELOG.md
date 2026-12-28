@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Synthetic `examples/unbounded_resources.json` fixture demonstrating `MTB009` across unbounded `read_media_file`, bounded `read_file` (`head`/`tail`), an 8 MiB `image/png` resource exceeding 10 MiB over base64 wire encoding, a `file://` binary resource missing `size`, and a bounded `text/plain` resource.
 - Pre-storage sanitization and redaction of resource `uri`, `name`, and `mime_type` covering `file:///C:/Users/<name>/...`, `file://///wsl$/<distro>/home/<name>/...`, admin-share URIs, percent-encoded drive letters, query-string secret/signature parameters, and ANSI ESC/Unicode bidi control characters across `table`, `json`, and `sarif`.
 
+### Fixed (pre-release audit)
+- A JSON number longer than 4,300 digits is reported as malformed input (exit code `2`) instead of crashing with a traceback.
+- `MTB009` no longer counts a start position alone (`offset`, `start_line`, `byte_offset`, ...) as a read bound; an end, length or size cap is required.
+- Resource URIs that hide a home path or secret behind percent-encoding (`Us%65rs`, `%5C`) are shown decoded and redacted.
+- Invisible Unicode Tag, zero-width and filler characters are removed from all output and ignored by redaction.
+
 ### Changed
 - Upgrade note: `--strict` CI pipelines can newly fail (`exit 1`) on `MTB009` warnings for unbounded file/media read tools or oversized/unsized MCP resources; pass `--disable MTB009` to retain the v0.2.0 gate while adding size/range caps. JSON reports remain backward-compatible under `schema_version` `1.0` (additive keys only; `total_resource_tokens` is `0` for tool-only inputs).
 
