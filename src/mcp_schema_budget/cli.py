@@ -52,13 +52,26 @@ def build_parser() -> argparse.ArgumentParser:
     # audit subcommand
     audit_p = subparsers.add_parser(
         "audit",
-        help="Audit one or more MCP tools/list, resources/list, or server config JSON files.",
+        help=("Audit one or more MCP JSON files and/or Markdown Agent Skill / llms.txt files."),
     )
     audit_p.add_argument(
         "files",
-        nargs="+",
+        nargs="*",
         metavar="FILE",
-        help="One or more MCP tools/list, resources/list, JSON-RPC, catalog, or config JSON files.",
+        help=(
+            "Zero or more MCP tools/list, resources/list, JSON-RPC, catalog, config JSON, "
+            "or Markdown skill/llms.txt files (at least one FILE or --skills-dir required)."
+        ),
+    )
+    audit_p.add_argument(
+        "--skills-dir",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help=(
+            "Opt-in directory to walk safely (no symlinks/junctions) for SKILL.md (depth <= 6) "
+            "and top-level llms.txt (may be repeated)."
+        ),
     )
     audit_p.add_argument(
         "--max-total-tokens",
@@ -122,8 +135,28 @@ def build_parser() -> argparse.ArgumentParser:
         default=1500,
         metavar="N",
         help=(
-            "Warn via MTB007 when connector/plugin skills exceed N tokens individually or "
-            "combined (default: 1500)."
+            "Warn via MTB007 when JSON connector/plugin skills exceed N tokens individually or "
+            "combined (default: 1500; unrelated to --max-skill-body-tokens for Markdown skills)."
+        ),
+    )
+    audit_p.add_argument(
+        "--max-skill-desc-tokens",
+        type=int,
+        default=120,
+        metavar="N",
+        help=(
+            "Warn via MTB010 when a Markdown skill frontmatter description exceeds N always-on "
+            "tokens (default: 120)."
+        ),
+    )
+    audit_p.add_argument(
+        "--max-skill-body-tokens",
+        type=int,
+        default=1500,
+        metavar="N",
+        help=(
+            "Warn via MTB010 when a Markdown skill/doc or llms.txt body exceeds N on-demand "
+            "tokens (default: 1500; unrelated to --max-skill-tokens for JSON connector skills)."
         ),
     )
     audit_p.add_argument(
@@ -145,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit_p.add_argument(
         "--strict",
         action="store_true",
-        help="Treat warning findings (MTB003-MTB009) as failures (exit code 1).",
+        help="Treat warning findings (MTB003-MTB010) as failures (exit code 1).",
     )
     audit_p.add_argument(
         "--top",
@@ -165,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     # rules subcommand
     rules_p = subparsers.add_parser(
         "rules",
-        help="List all built-in diagnostic rules (MTB001-MTB009).",
+        help="List all built-in diagnostic rules (MTB001-MTB010).",
     )
     rules_p.add_argument(
         "--format",
@@ -190,6 +223,8 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         ("--context-window", args.context_window),
         ("--max-skills-per-connector", args.max_skills_per_connector),
         ("--max-skill-tokens", args.max_skill_tokens),
+        ("--max-skill-desc-tokens", args.max_skill_desc_tokens),
+        ("--max-skill-body-tokens", args.max_skill_body_tokens),
         ("--max-resource-bytes", args.max_resource_bytes),
     )
     for flag, value in positive_int_flags:
@@ -232,10 +267,18 @@ def _validate_thresholds(args: argparse.Namespace) -> BudgetThresholds:
         max_skills_per_connector=args.max_skills_per_connector,
         max_skill_tokens=args.max_skill_tokens,
         max_resource_bytes=args.max_resource_bytes,
+        max_skill_desc_tokens=args.max_skill_desc_tokens,
+        max_skill_body_tokens=args.max_skill_body_tokens,
     )
 
 
 def _run_audit(args: argparse.Namespace) -> int:
+    if not args.files and not args.skills_dir:
+        print(
+            "ERROR: At least one FILE or --skills-dir DIR is required.",
+            file=sys.stderr,
+        )
+        return int(ExitCode.OPERATIONAL_ERROR)
     try:
         thresholds = _validate_thresholds(args)
     except InputError as exc:
@@ -245,7 +288,13 @@ def _run_audit(args: argparse.Namespace) -> int:
         return int(ExitCode.OPERATIONAL_ERROR)
     try:
         paths = [Path(raw) for raw in args.files]
-        report = audit_files(paths, thresholds=thresholds, tool_version=__version__)
+        skills_dirs = [Path(raw) for raw in args.skills_dir]
+        report = audit_files(
+            paths,
+            skills_dirs=skills_dirs,
+            thresholds=thresholds,
+            tool_version=__version__,
+        )
     except InputError as exc:
         print(sanitize_output(f"ERROR: {redact_text(str(exc))}"), file=sys.stderr)
         return int(ExitCode.OPERATIONAL_ERROR)

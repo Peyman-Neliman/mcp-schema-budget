@@ -5,6 +5,25 @@ All notable changes to `mcp-schema-budget` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-29
+
+### Added
+- **Rule `MTB010` (`category=skills`):** Native Markdown Agent Skill (`SKILL.md`, `*.md`, `*.markdown`, `*.mdc`) and `llms.txt` token budgeting and Skill-vs-MCP overlap auditing:
+  - **Stdlib-only YAML frontmatter parser (`frontmatter.py`):** Linear-time parser supporting plain/single/double-quoted scalars, block scalars (`|`, `>`, chomping, indent digits), dash/flow lists, nested maps, duplicate-key tracking, and malformed-input issue reporting (`frontmatter_issues` exposed without extra findings).
+  - **`skill-frontmatter-bloat` (`WARNING`, exit 1 under `--strict`):** Flags Markdown skills whose always-on preloaded `description` exceeds `--max-skill-desc-tokens` (default `120`).
+  - **`skill-body-bloat` (`WARNING`, exit 1 under `--strict`):** Flags Markdown skills, docs, or `llms.txt` whose on-demand body exceeds `--max-skill-body-tokens` (default `1500`; `llms-full.txt` exempt).
+  - **`skill-mcp-overlap` (`INFO`, never fails `--strict`):** Explicit-identifier matcher (`overlap.py`) catching `mcp__<server>__<tool>`, `allowed-tools`, distinctive backticked tool names, and normalized skill-vs-server name collisions when MCP sources are audited alongside Markdown skills.
+- **Opt-in `--skills-dir DIR` (repeatable):** Network-safe lstat-first walker (`_paths.py`, Policy P1) collecting `SKILL.md` (depth <= 6) and top-level `llms.txt` while skipping symlinks, Windows NTFS junctions, and mapped remote drives (`GetDriveTypeW == 4`).
+- **Conditional additive output (D7/D8):** JSON-only audits remain **byte-identical** to `v0.3.0` (enforced by golden-file tests); when Markdown sources are present, JSON adds `markdown_skills`, `summary.markdown_skills_count`, `summary.total_skill_frontmatter_tokens`, `summary.total_skill_body_tokens`, `summary.combined_context_tokens`, `thresholds.max_skill_desc_tokens`, `thresholds.max_skill_body_tokens`, `sources[].markdown_skills_count`, and `findings[].skill_name`, while `summary.total_tokens` remains strictly MCP-only. Tables render a conditional `SKILL FILES` section; SARIF adds the `MTB010` rule descriptor and `properties.skillName` / `properties.category`.
+- Synthetic `examples/skills/` fixture (`lean`, `bloated`, `overlap`, `tools.json`) and test suites (`test_v040_frontmatter.py`, `test_v040_markdown_skills.py`, `test_v040_json_golden.py`).
+
+### Changed
+- `audit` positional `FILE` changed from `nargs="+"` to `nargs="*"` so `--skills-dir DIR` can be audited standalone (at least one `FILE` or `--skills-dir` is still required; missing both exits `2`).
+- **Upgrade notes:** No change for JSON-only audits; `--strict` CI runs that explicitly pass Markdown skills or `--skills-dir` can now fail on `MTB010` frontmatter/body bloat warnings (`skill-mcp-overlap` is `INFO` and does not fail `--strict`).
+
+### Fixed (pre-release audit)
+- `_paths._get_drive_type()` now uses a cross-platform `if sys.platform == "win32": ... else: return 0` guard so `mypy --strict` passes on Windows, Linux, and macOS alike.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

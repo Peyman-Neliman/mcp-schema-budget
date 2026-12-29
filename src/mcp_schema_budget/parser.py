@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from mcp_schema_budget._paths import is_network_path, safe_resolve
+from mcp_schema_budget.markdown import is_markdown_input, parse_markdown_file
 from mcp_schema_budget.models import (
     BudgetThresholds,
     InputError,
@@ -599,7 +601,9 @@ def _parse_server_config_entry(
 
 
 def parse_mcp_file(path: Path, thresholds: BudgetThresholds | None = None) -> ParsedSource:
-    """Read and parse a single MCP tools/list or server config JSON file (read-only)."""
+    """Read and parse a single MCP JSON or Markdown Agent Skill/llms.txt file (read-only)."""
+    if is_markdown_input(path):
+        return parse_markdown_file(path)
     try:
         return _parse_mcp_file(path, thresholds)
     except RecursionError:
@@ -614,13 +618,26 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
     active_thresholds = thresholds or BudgetThresholds()
     disp = _display_path(path)
 
-    if not path.exists():
-        raise InputError(f"Input file not found: {disp}")
-    if not path.is_file():
-        raise InputError(f"Input path is not a regular file: {disp}")
+    read_target = path
+    if is_network_path(str(path)):
+        if not path.exists():
+            raise InputError(f"Input file not found: {disp}")
+        if not path.is_file():
+            raise InputError(f"Input path is not a regular file: {disp}")
+    else:
+        res = safe_resolve(str(path))
+        if res.stopped == "network-target":
+            raise InputError(f"Refusing to follow link to network target: {disp}")
+        if res.stopped == "missing":
+            raise InputError(f"Input file not found: {disp}")
+        if res.stopped or res.path is None:
+            raise InputError(f"Cannot resolve input file '{disp}': {res.stopped or 'error'}")
+        read_target = Path(res.path)
+        if not read_target.is_file():
+            raise InputError(f"Input path is not a regular file: {disp}")
 
     try:
-        size = path.stat().st_size
+        size = read_target.stat().st_size
     except OSError as exc:
         raise InputError(f"Unable to stat {disp}: {redact_text(str(exc))}") from exc
 
@@ -629,7 +646,7 @@ def _parse_mcp_file(path: Path, thresholds: BudgetThresholds | None) -> ParsedSo
         raise InputError(f"Input file {disp} exceeds maximum allowed size ({max_mib} MiB).")
 
     try:
-        with path.open("rb") as fh:
+        with read_target.open("rb") as fh:
             raw_bytes = fh.read(MAX_FILE_BYTES + 1)
     except OSError as exc:
         raise InputError(f"Unable to read {disp}: {redact_text(str(exc))}") from exc

@@ -1,7 +1,8 @@
-"""Audit rule engine evaluating MTB001-MTB009 across parsed MCP files."""
+"""Audit rule engine evaluating MTB001-MTB010 across parsed MCP and Markdown skill files."""
 
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from collections.abc import Sequence
@@ -9,10 +10,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from mcp_schema_budget import __version__
+from mcp_schema_budget.markdown import collect_skills_dir
 from mcp_schema_budget.models import (
     AuditReport,
     BudgetThresholds,
     Finding,
+    InputError,
+    MarkdownSkillMetrics,
     ParsedSource,
     ResourceMetrics,
     ServerConfigOverhead,
@@ -20,6 +24,7 @@ from mcp_schema_budget.models import (
     SkillGroupMetrics,
     ToolMetrics,
 )
+from mcp_schema_budget.overlap import find_overlaps
 from mcp_schema_budget.parser import parse_mcp_file
 from mcp_schema_budget.redactor import redact_text
 from mcp_schema_budget.rules import RULES_BY_ID
@@ -335,13 +340,14 @@ def audit_sources(
     thresholds: BudgetThresholds | None = None,
     tool_version: str = __version__,
 ) -> AuditReport:
-    """Evaluate MTB001-MTB009 over pre-parsed MCP sources and build an AuditReport."""
+    """Evaluate MTB001-MTB010 over pre-parsed MCP/Markdown sources and build an AuditReport."""
     th = thresholds or BudgetThresholds()
 
     raw_tools: list[ToolMetrics] = []
     server_configs: list[ServerConfigOverhead] = []
     raw_skill_groups: list[SkillGroupMetrics] = []
     raw_resources: list[ResourceMetrics] = []
+    raw_markdown_skills: list[MarkdownSkillMetrics] = []
     all_servers: list[str] = []
 
     for src in sources:
@@ -349,6 +355,7 @@ def audit_sources(
         server_configs.extend(src.server_configs)
         raw_skill_groups.extend(src.skill_groups)
         raw_resources.extend(src.resources)
+        raw_markdown_skills.extend(src.markdown_skills)
         all_servers.extend(src.server_names)
 
     findings: list[Finding] = []
@@ -699,7 +706,7 @@ def audit_sources(
             )
         )
 
-    # Aggregate budget rules: MTB001, MTB006
+    # Aggregate budget rules: MTB001, MTB006 (strictly exclude Markdown per D8)
     if _is_enabled("MTB001", th) and total_tokens > th.max_total_tokens:
         spec = RULES_BY_ID["MTB001"]
         over_by = total_tokens - th.max_total_tokens
@@ -740,6 +747,111 @@ def audit_sources(
             )
         )
 
+    # Markdown Agent Skills & llms.txt checks (MTB010)
+    mounted_tool_names = [t.name for t in scored_tools]
+    mounted_server_names = [c.server for c in server_configs if not c.disabled] + [
+        t.server for t in scored_tools if t.server
+    ]
+    has_mcp_surface = bool(mounted_tool_names or mounted_server_names)
+
+    scored_markdown_skills: list[MarkdownSkillMetrics] = []
+    for md_skill in raw_markdown_skills:
+        md_warned = False
+        if _is_enabled("MTB010", th):
+            spec = RULES_BY_ID["MTB010"]
+            # 1. skill-frontmatter-bloat (WARNING)
+            if (
+                (md_skill.kind == "skill" or md_skill.description_tokens > 0)
+                and md_skill.kind != "llms"
+                and md_skill.description_tokens > th.max_skill_desc_tokens
+            ):
+                md_warned = True
+                findings.append(
+                    Finding(
+                        rule_id="MTB010",
+                        severity=Severity.WARNING,
+                        message=redact_text(
+                            f"Skill '{md_skill.name}' frontmatter description uses "
+                            f"{md_skill.description_tokens:,} tokens "
+                            f"(> {th.max_skill_desc_tokens:,} always-on budget)."
+                        ),
+                        path=md_skill.path,
+                        skill_name=md_skill.name,
+                        remediation=spec.remediation,
+                        evidence=(
+                            f"skill-frontmatter-bloat:"
+                            f"description_tokens={md_skill.description_tokens},"
+                            f"max={th.max_skill_desc_tokens}"
+                        ),
+                    )
+                )
+
+            # 2. skill-body-bloat (WARNING; llms-full.txt exempt)
+            if not md_skill.exempt_body_bloat and md_skill.body_tokens > th.max_skill_body_tokens:
+                md_warned = True
+                findings.append(
+                    Finding(
+                        rule_id="MTB010",
+                        severity=Severity.WARNING,
+                        message=redact_text(
+                            f"Skill/doc '{md_skill.name}' body uses {md_skill.body_tokens:,} "
+                            f"tokens (> {th.max_skill_body_tokens:,} on-demand budget)."
+                        ),
+                        path=md_skill.path,
+                        skill_name=md_skill.name,
+                        remediation=spec.remediation,
+                        evidence=(
+                            f"skill-body-bloat:"
+                            f"body_tokens={md_skill.body_tokens},"
+                            f"max={th.max_skill_body_tokens}"
+                        ),
+                    )
+                )
+
+            # 3. skill-mcp-overlap (INFO so --strict CI does not fail on orchestrator skills)
+            if md_skill.kind in {"skill", "markdown"} and has_mcp_surface:
+                overlaps = find_overlaps(
+                    skill_name=md_skill.name,
+                    text=md_skill.raw_text,
+                    allowed_tools=md_skill.allowed_tools,
+                    tool_names=mounted_tool_names,
+                    server_names=mounted_server_names,
+                )
+                if overlaps:
+                    ev_list = ",".join(overlaps)
+                    findings.append(
+                        Finding(
+                            rule_id="MTB010",
+                            severity=Severity.INFO,
+                            message=redact_text(
+                                f"Skill '{md_skill.name}' explicitly references mounted MCP "
+                                f"surface ({ev_list})."
+                            ),
+                            path=md_skill.path,
+                            skill_name=md_skill.name,
+                            remediation=(
+                                "Verify whether this skill intentionally orchestrates the "
+                                "mounted MCP server or duplicates its tool surface."
+                            ),
+                            evidence=f"skill-mcp-overlap:{ev_list}"[:120],
+                        )
+                    )
+
+        md_status = ("FAIL" if th.strict else "WARN") if md_warned else "OK"
+        scored_markdown_skills.append(replace(md_skill, status=md_status))
+
+    scored_markdown_skills.sort(
+        key=lambda m: (
+            0 if m.status != "OK" else 1,
+            -m.file_tokens,
+            m.path.lower(),
+            m.name.lower(),
+        )
+    )
+    total_skill_frontmatter_tokens = sum(m.frontmatter_tokens for m in scored_markdown_skills)
+    total_skill_body_tokens = sum(m.body_tokens for m in scored_markdown_skills)
+    combined_context_tokens = total_tokens + total_skill_frontmatter_tokens
+
     findings.sort(key=lambda f: f.sort_key())
 
     return AuditReport(
@@ -761,16 +873,37 @@ def audit_sources(
         total_skill_tokens=total_skill_tokens,
         resources=tuple(scored_resources),
         total_resource_tokens=total_resource_tokens,
+        markdown_skills=tuple(scored_markdown_skills),
+        total_skill_frontmatter_tokens=total_skill_frontmatter_tokens,
+        total_skill_body_tokens=total_skill_body_tokens,
+        combined_context_tokens=combined_context_tokens,
     )
 
 
 def audit_files(
     paths: Sequence[Path],
     *,
+    skills_dirs: Sequence[Path] = (),
     thresholds: BudgetThresholds | None = None,
     tool_version: str = __version__,
 ) -> AuditReport:
-    """Parse one or more MCP JSON files and run the full budget audit."""
+    """Parse one or more MCP JSON / Markdown skill files (plus --skills-dir) and run audit."""
     th = thresholds or BudgetThresholds()
-    sources = [parse_mcp_file(path, thresholds=th) for path in paths]
+    all_paths: list[Path] = list(paths)
+    seen_keys: set[str] = {os.path.normcase(os.path.abspath(str(p))) for p in all_paths}
+
+    for sdir in skills_dirs:
+        for discovered in collect_skills_dir(sdir):
+            key = os.path.normcase(os.path.abspath(str(discovered)))
+            if key not in seen_keys:
+                seen_keys.add(key)
+                all_paths.append(discovered)
+
+    if not all_paths:
+        raise InputError(
+            "No input files to audit (provide one or more FILE arguments or a --skills-dir "
+            "containing SKILL.md or llms.txt)."
+        )
+
+    sources = [parse_mcp_file(path, thresholds=th) for path in all_paths]
     return audit_sources(sources, thresholds=th, tool_version=tool_version)

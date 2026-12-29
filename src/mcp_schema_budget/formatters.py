@@ -189,12 +189,41 @@ def render_table(report: AuditReport) -> str:
             )
         lines.append(r_sep)
 
+    if report.markdown_skills:
+        lines.append("")
+        sk_w = max(len("SKILL FILES"), *(len(m.name) for m in report.markdown_skills))
+        knd_w = max(len("KIND"), *(len(m.kind) for m in report.markdown_skills))
+        fm_w = max(
+            len("FM_TOK"), *(len(f"{m.frontmatter_tokens:,}") for m in report.markdown_skills)
+        )
+        desc_w = max(
+            len("DESC_TOK"), *(len(f"{m.description_tokens:,}") for m in report.markdown_skills)
+        )
+        body_w = max(len("BODY_TOK"), *(len(f"{m.body_tokens:,}") for m in report.markdown_skills))
+        file_w = max(len("FILE_TOK"), *(len(f"{m.file_tokens:,}") for m in report.markdown_skills))
+        m_header = (
+            f"{'SKILL FILES':<{sk_w}}  {'KIND':<{knd_w}}  {'FM_TOK':>{fm_w}}  "
+            f"{'DESC_TOK':>{desc_w}}  {'BODY_TOK':>{body_w}}  {'FILE_TOK':>{file_w}}  STATUS"
+        )
+        m_sep = "-" * max(len(m_header), 78)
+        lines.append(m_sep)
+        lines.append(m_header)
+        lines.append(m_sep)
+        for m in report.markdown_skills:
+            lines.append(
+                f"{m.name:<{sk_w}}  {m.kind:<{knd_w}}  {m.frontmatter_tokens:>{fm_w},}  "
+                f"{m.description_tokens:>{desc_w},}  {m.body_tokens:>{body_w},}  "
+                f"{m.file_tokens:>{file_w},}  {m.status}"
+            )
+        lines.append(m_sep)
+
     if report.findings:
         lines.append("")
         sev_w = max(len("SEVERITY"), *(len(f.severity.value.upper()) for f in report.findings))
         rule_w = max(len("RULE"), *(len(f.rule_id) for f in report.findings))
         targets = [
-            f.tool_name or f.resource_name or f.server_name or "<total>" for f in report.findings
+            f.tool_name or f.resource_name or f.skill_name or f.server_name or "<total>"
+            for f in report.findings
         ]
         tgt_w = max(len("TARGET"), *(len(t) for t in targets))
 
@@ -232,8 +261,91 @@ def render_table(report: AuditReport) -> str:
 
 
 def render_json(report: AuditReport) -> str:
-    """Render deterministic schema-versioned JSON output."""
+    """Render deterministic schema-versioned JSON output.
+
+    JSON-only audits stay byte-identical to v0.3.0 (apart from tool_version); Markdown
+    skill fields are emitted only when at least one Markdown source is present (D7).
+    """
     visible = _visible_tools(report)
+    has_markdown = bool(report.markdown_skills)
+
+    thresholds_obj: dict[str, Any] = {
+        "max_total_tokens": report.thresholds.max_total_tokens,
+        "max_tool_tokens": report.thresholds.max_tool_tokens,
+        "max_desc_chars": report.thresholds.max_desc_chars,
+        "max_params": report.thresholds.max_params,
+        "max_depth": report.thresholds.max_depth,
+        "context_window": report.thresholds.context_window,
+        "max_context_pct": report.thresholds.max_context_pct,
+        "max_skills_per_connector": report.thresholds.max_skills_per_connector,
+        "max_skill_tokens": report.thresholds.max_skill_tokens,
+        "max_resource_bytes": report.thresholds.max_resource_bytes,
+        "top": report.thresholds.top,
+        "disabled_rules": sorted(report.thresholds.disabled_rules),
+    }
+    if has_markdown:
+        thresholds_obj["max_skill_desc_tokens"] = report.thresholds.max_skill_desc_tokens
+        thresholds_obj["max_skill_body_tokens"] = report.thresholds.max_skill_body_tokens
+
+    summary_obj: dict[str, Any] = {
+        "files_audited": len(report.sources),
+        "servers_count": report.servers_count,
+        "tools_count": len(report.tools),
+        "displayed_tools_count": len(visible),
+        "server_configs_count": len(report.server_configs),
+        "skill_groups_count": len(report.skill_groups),
+        "skills_count": sum(g.skill_count for g in report.skill_groups),
+        "resources_count": len(report.resources),
+        "total_tool_tokens": report.total_tool_tokens,
+        "total_config_tokens": report.total_config_tokens,
+        "total_skill_tokens": report.total_skill_tokens,
+        "total_resource_tokens": report.total_resource_tokens,
+        "total_tokens": report.total_tokens,
+        "total_json_bytes": report.total_json_bytes,
+        "total_chars": report.total_chars,
+        "context_share_pct": report.context_share_pct,
+        "errors": report.error_count,
+        "warnings": report.warning_count,
+        "infos": report.info_count,
+    }
+    if has_markdown:
+        summary_obj["markdown_skills_count"] = len(report.markdown_skills)
+        summary_obj["total_skill_frontmatter_tokens"] = report.total_skill_frontmatter_tokens
+        summary_obj["total_skill_body_tokens"] = report.total_skill_body_tokens
+        summary_obj["combined_context_tokens"] = report.combined_context_tokens
+
+    sources_list: list[dict[str, Any]] = []
+    for s in report.sources:
+        entry: dict[str, Any] = {
+            "path": s.path,
+            "format": s.format_kind,
+            "has_bom": s.has_bom,
+            "tools_count": len(s.tools),
+            "server_configs_count": len(s.server_configs),
+            "skill_groups_count": len(s.skill_groups),
+            "resources_count": len(s.resources),
+        }
+        if has_markdown:
+            entry["markdown_skills_count"] = len(s.markdown_skills)
+        sources_list.append(entry)
+
+    findings_list: list[dict[str, Any]] = []
+    for f in report.findings:
+        f_obj: dict[str, Any] = {
+            "rule_id": f.rule_id,
+            "severity": f.severity.value,
+            "path": f.path,
+            "tool_name": f.tool_name,
+            "resource_name": f.resource_name,
+            "server_name": f.server_name,
+            "message": f.message,
+            "remediation": f.remediation,
+            "evidence": f.evidence,
+        }
+        if has_markdown:
+            f_obj["skill_name"] = f.skill_name
+        findings_list.append(f_obj)
+
     payload: dict[str, Any] = {
         "schema_version": "1.0",
         "tool": "mcp-schema-budget",
@@ -242,53 +354,9 @@ def render_json(report: AuditReport) -> str:
         "status": report.status_label,
         "exit_code": int(report.exit_code),
         "strict": report.thresholds.strict,
-        "thresholds": {
-            "max_total_tokens": report.thresholds.max_total_tokens,
-            "max_tool_tokens": report.thresholds.max_tool_tokens,
-            "max_desc_chars": report.thresholds.max_desc_chars,
-            "max_params": report.thresholds.max_params,
-            "max_depth": report.thresholds.max_depth,
-            "context_window": report.thresholds.context_window,
-            "max_context_pct": report.thresholds.max_context_pct,
-            "max_skills_per_connector": report.thresholds.max_skills_per_connector,
-            "max_skill_tokens": report.thresholds.max_skill_tokens,
-            "max_resource_bytes": report.thresholds.max_resource_bytes,
-            "top": report.thresholds.top,
-            "disabled_rules": sorted(report.thresholds.disabled_rules),
-        },
-        "summary": {
-            "files_audited": len(report.sources),
-            "servers_count": report.servers_count,
-            "tools_count": len(report.tools),
-            "displayed_tools_count": len(visible),
-            "server_configs_count": len(report.server_configs),
-            "skill_groups_count": len(report.skill_groups),
-            "skills_count": sum(g.skill_count for g in report.skill_groups),
-            "resources_count": len(report.resources),
-            "total_tool_tokens": report.total_tool_tokens,
-            "total_config_tokens": report.total_config_tokens,
-            "total_skill_tokens": report.total_skill_tokens,
-            "total_resource_tokens": report.total_resource_tokens,
-            "total_tokens": report.total_tokens,
-            "total_json_bytes": report.total_json_bytes,
-            "total_chars": report.total_chars,
-            "context_share_pct": report.context_share_pct,
-            "errors": report.error_count,
-            "warnings": report.warning_count,
-            "infos": report.info_count,
-        },
-        "sources": [
-            {
-                "path": s.path,
-                "format": s.format_kind,
-                "has_bom": s.has_bom,
-                "tools_count": len(s.tools),
-                "server_configs_count": len(s.server_configs),
-                "skill_groups_count": len(s.skill_groups),
-                "resources_count": len(s.resources),
-            }
-            for s in report.sources
-        ],
+        "thresholds": thresholds_obj,
+        "summary": summary_obj,
+        "sources": sources_list,
         "server_configs": [
             {
                 "server": c.server,
@@ -350,21 +418,23 @@ def render_json(report: AuditReport) -> str:
             }
             for t in visible
         ],
-        "findings": [
-            {
-                "rule_id": f.rule_id,
-                "severity": f.severity.value,
-                "path": f.path,
-                "tool_name": f.tool_name,
-                "resource_name": f.resource_name,
-                "server_name": f.server_name,
-                "message": f.message,
-                "remediation": f.remediation,
-                "evidence": f.evidence,
-            }
-            for f in report.findings
-        ],
+        "findings": findings_list,
     }
+    if has_markdown:
+        payload["markdown_skills"] = [
+            {
+                "path": m.path,
+                "kind": m.kind,
+                "name": m.name,
+                "frontmatter_tokens": m.frontmatter_tokens,
+                "description_tokens": m.description_tokens,
+                "body_tokens": m.body_tokens,
+                "file_tokens": m.file_tokens,
+                "frontmatter_issues": list(m.frontmatter_issues),
+                "status": m.status,
+            }
+            for m in report.markdown_skills
+        ]
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
@@ -393,10 +463,14 @@ def render_sarif(report: AuditReport) -> str:
             props["toolName"] = f.tool_name
         if f.resource_name:
             props["resourceName"] = f.resource_name
+        if f.skill_name:
+            props["skillName"] = f.skill_name
         if f.server_name:
             props["serverName"] = f.server_name
         if f.evidence:
             props["evidence"] = f.evidence
+            if f.rule_id == "MTB010" and ":" in f.evidence:
+                props["category"] = f.evidence.split(":", 1)[0]
 
         results.append(
             {
@@ -436,7 +510,7 @@ def render_sarif(report: AuditReport) -> str:
 
 
 def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in MTB001-MTB009 diagnostic rules as a readable table."""
+    """Render all built-in MTB001-MTB010 diagnostic rules as a readable table."""
     id_w = max(len("RULE"), *(len(r.rule_id) for r in rules))
     sev_w = max(len("SEVERITY"), *(len(r.default_severity.value.upper()) for r in rules))
     cat_w = max(len("CATEGORY"), *(len(r.category) for r in rules))
@@ -453,7 +527,7 @@ def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
 
 
 def render_rules_json(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in MTB001-MTB009 diagnostic rules as JSON."""
+    """Render all built-in MTB001-MTB010 diagnostic rules as JSON."""
     payload = {
         "schema_version": "1.0",
         "tool": "mcp-schema-budget",

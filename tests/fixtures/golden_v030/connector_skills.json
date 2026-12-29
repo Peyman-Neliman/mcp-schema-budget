@@ -1,0 +1,145 @@
+{
+  "schema_version": "1.0",
+  "tool": "mcp-schema-budget",
+  "tool_version": "0.3.0",
+  "estimator": "deterministic-bpe-heuristic-v1",
+  "status": "WARN",
+  "exit_code": 0,
+  "strict": false,
+  "thresholds": {
+    "max_total_tokens": 4000,
+    "max_tool_tokens": 500,
+    "max_desc_chars": 300,
+    "max_params": 12,
+    "max_depth": 4,
+    "context_window": 128000,
+    "max_context_pct": 5.0,
+    "max_skills_per_connector": 10,
+    "max_skill_tokens": 1500,
+    "max_resource_bytes": 10485760,
+    "top": null,
+    "disabled_rules": []
+  },
+  "summary": {
+    "files_audited": 1,
+    "servers_count": 1,
+    "tools_count": 2,
+    "displayed_tools_count": 2,
+    "server_configs_count": 0,
+    "skill_groups_count": 3,
+    "skills_count": 36,
+    "resources_count": 0,
+    "total_tool_tokens": 168,
+    "total_config_tokens": 0,
+    "total_skill_tokens": 1578,
+    "total_resource_tokens": 0,
+    "total_tokens": 1746,
+    "total_json_bytes": 8510,
+    "total_chars": 8510,
+    "context_share_pct": 1.36,
+    "errors": 0,
+    "warnings": 2,
+    "infos": 0
+  },
+  "sources": [
+    {
+      "path": "examples/connector_skills.json",
+      "format": "mixed",
+      "has_bom": false,
+      "tools_count": 2,
+      "server_configs_count": 0,
+      "skill_groups_count": 3,
+      "resources_count": 0
+    }
+  ],
+  "server_configs": [],
+  "skill_groups": [
+    {
+      "connector": "workspace_suite",
+      "source_path": "examples/connector_skills.json",
+      "skill_count": 21,
+      "tokens": 1511,
+      "json_bytes": 7252,
+      "char_count": 7252,
+      "disabled": false,
+      "status": "WARN"
+    },
+    {
+      "connector": "calendar_plugin",
+      "source_path": "examples/connector_skills.json",
+      "skill_count": 3,
+      "tokens": 67,
+      "json_bytes": 283,
+      "char_count": 283,
+      "disabled": false,
+      "status": "OK"
+    },
+    {
+      "connector": "legacy_sync",
+      "source_path": "examples/connector_skills.json",
+      "skill_count": 12,
+      "tokens": 0,
+      "json_bytes": 234,
+      "char_count": 234,
+      "disabled": true,
+      "status": "DISABLED"
+    }
+  ],
+  "resources": [],
+  "tools": [
+    {
+      "name": "search_tickets",
+      "server": "helpdesk",
+      "source_path": "examples/connector_skills.json",
+      "tokens": 102,
+      "json_bytes": 456,
+      "char_count": 456,
+      "param_count": 3,
+      "schema_depth": 1,
+      "description_chars": 60,
+      "max_param_desc_chars": 46,
+      "verbose_param_count": 0,
+      "has_description": true,
+      "status": "OK"
+    },
+    {
+      "name": "list_all_tickets",
+      "server": "helpdesk",
+      "source_path": "examples/connector_skills.json",
+      "tokens": 66,
+      "json_bytes": 285,
+      "char_count": 285,
+      "param_count": 2,
+      "schema_depth": 1,
+      "description_chars": 52,
+      "max_param_desc_chars": 31,
+      "verbose_param_count": 0,
+      "has_description": true,
+      "status": "WARN"
+    }
+  ],
+  "findings": [
+    {
+      "rule_id": "MTB007",
+      "severity": "warning",
+      "path": "examples/connector_skills.json",
+      "tool_name": null,
+      "resource_name": null,
+      "server_name": "workspace_suite",
+      "message": "Connector 'workspace_suite' auto-injects bloated skills (21 skills > 10, 1,511 tokens > 1,500).",
+      "remediation": "Disable unused connectors or plugins, trim auto-injected skill manifests, or load connector skills lazily on demand.",
+      "evidence": "21 skills > 10, 1,511 tokens > 1,500"
+    },
+    {
+      "rule_id": "MTB008",
+      "severity": "warning",
+      "path": "examples/connector_skills.json",
+      "tool_name": "list_all_tickets",
+      "resource_name": null,
+      "server_name": "helpdesk",
+      "message": "Unbounded bulk-retrieval tool schema has no limit or pagination parameter.",
+      "remediation": "Add an explicit limit, page_size, cursor, offset, or max_* parameter with a safe default cap to bound response payload size.",
+      "evidence": "params=2"
+    }
+  ]
+}

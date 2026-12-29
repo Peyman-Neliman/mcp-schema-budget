@@ -1,4 +1,4 @@
-"""Built-in diagnostic rule catalog (MTB001-MTB009) for mcp-schema-budget."""
+"""Built-in diagnostic rule catalog (MTB001-MTB010) for mcp-schema-budget."""
 
 from __future__ import annotations
 
@@ -145,6 +145,25 @@ RULES: tuple[RuleSpec, ...] = (
             "metadata on resources, and bound payloads below the transport limit."
         ),
         help_uri=f"{_DOC_BASE}-mtb009",
+    ),
+    RuleSpec(
+        rule_id="MTB010",
+        title="Markdown skill frontmatter/body token bloat or MCP overlap",
+        default_severity=Severity.WARNING,
+        category="skills",
+        summary=(
+            "A Markdown Agent Skill (SKILL.md), agent doc, or llms.txt exceeds "
+            "--max-skill-desc-tokens (default: 120) in preloaded frontmatter description "
+            "or --max-skill-body-tokens (default: 1500) in on-demand body tokens "
+            "(llms-full.txt exempt), or explicitly overlaps mounted MCP tools/servers "
+            "(reported as INFO)."
+        ),
+        remediation=(
+            "Keep YAML frontmatter descriptions concise (~100 tokens), split oversized "
+            "skill bodies into referenced sub-docs, and verify whether overlapping skills "
+            "and MCP servers duplicate routing responsibility."
+        ),
+        help_uri=f"{_DOC_BASE}-mtb010",
     ),
 )
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, IntEnum
 
 
@@ -64,6 +64,8 @@ class BudgetThresholds:
     max_skills_per_connector: int = 10
     max_skill_tokens: int = 1500
     max_resource_bytes: int = 10_485_760
+    max_skill_desc_tokens: int = 120
+    max_skill_body_tokens: int = 1500
 
 
 @dataclass(frozen=True)
@@ -137,8 +139,26 @@ class ServerConfigOverhead:
 
 
 @dataclass(frozen=True)
+class MarkdownSkillMetrics:
+    """Token accounting for a Markdown Agent Skill, doc, or llms.txt file (MTB010)."""
+
+    path: str
+    kind: str  # "skill" | "markdown" | "llms"
+    name: str
+    frontmatter_tokens: int
+    description_tokens: int
+    body_tokens: int
+    file_tokens: int
+    frontmatter_issues: tuple[str, ...] = ()
+    status: str = "OK"
+    exempt_body_bloat: bool = field(default=False, repr=False)
+    allowed_tools: tuple[str, ...] = field(default=(), repr=False)
+    raw_text: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
 class ParsedSource:
-    """Parsed tools, resources, static server configs, and/or connector skills from one file."""
+    """Parsed tools, resources, server configs, connector skills, and/or Markdown skills."""
 
     path: str
     format_kind: str
@@ -148,6 +168,7 @@ class ParsedSource:
     server_names: tuple[str, ...] = ()
     skill_groups: tuple[SkillGroupMetrics, ...] = ()
     resources: tuple[ResourceMetrics, ...] = ()
+    markdown_skills: tuple[MarkdownSkillMetrics, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -163,13 +184,16 @@ class Finding:
     remediation: str = ""
     evidence: str | None = None
     resource_name: str | None = None
+    skill_name: str | None = None
 
     def sort_key(self) -> tuple[int, str, str, str, str]:
         return (
             self.severity.rank,
             self.rule_id,
             self.path.lower(),
-            (self.tool_name or self.resource_name or self.server_name or "").lower(),
+            (
+                self.tool_name or self.resource_name or self.skill_name or self.server_name or ""
+            ).lower(),
             self.message.lower(),
         )
 
@@ -196,6 +220,10 @@ class AuditReport:
     total_skill_tokens: int = 0
     resources: tuple[ResourceMetrics, ...] = ()
     total_resource_tokens: int = 0
+    markdown_skills: tuple[MarkdownSkillMetrics, ...] = ()
+    total_skill_frontmatter_tokens: int = 0
+    total_skill_body_tokens: int = 0
+    combined_context_tokens: int = 0
 
     @property
     def error_count(self) -> int:

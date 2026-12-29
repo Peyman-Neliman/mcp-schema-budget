@@ -19,6 +19,7 @@ Every enabled Model Context Protocol (MCP) server and connector injects its `too
 - Connectors and plugins auto-injecting 20–90 skills can silently add **1,500–3,000+ tokens** per session even when individual tools look lean.
 - Unbounded bulk-retrieval tools (`list_*`, `search_*`, `query_*`, `export_*`) missing `limit`/`page_size`/`cursor` parameters invite runaway response payloads, while duplicate tool names degrade model tool-selection reliability.
 - Unbounded file/media read tools (`read_media_file`, `read_file` without `head`/`tail` or `max_bytes`) and oversized or unsized MCP resources (for example, an 8 MiB `image/png` expanding to ~10.67 MiB in base64) can sever stdio MCP connections over the 10 MiB transport limit.
+- Markdown Agent Skills (`SKILL.md`, `*.md`, `llms.txt`) preload YAML frontmatter `name` + `description` on every turn and load their full body on demand, and can silently overlap mounted MCP tool/server surfaces (`MTB010`).
 - CI pipelines rarely enforce token budgets on MCP tool definitions until latency and context-window costs spike in production.
 
 `mcp-schema-budget` audits MCP JSON exports (`tools/list`, `resources/list`, `resourceTemplates`), `mcpServers` configs, and connector skill manifests **100% offline and read-only**—zero network calls, zero tokenizer downloads, zero server spawning, zero runtime dependencies—and emits crisp terminal tables, schema-versioned JSON, or GitHub Code Scanning SARIF 2.1.0.
@@ -64,6 +65,9 @@ mcp-schema-budget audit examples/connector_skills.json --strict
 # Audit unbounded file/media read tools and MCP resources against the 10 MiB transport cap
 mcp-schema-budget audit examples/unbounded_resources.json --strict
 
+# Audit Markdown Agent Skills alongside MCP tools/list (MTB010)
+mcp-schema-budget audit examples/skills/tools.json --skills-dir examples/skills --strict
+
 # Audit multiple files (including mcpServers config JSON) and show only the top 5 heaviest tools
 mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json --top 5
 
@@ -71,20 +75,21 @@ mcp-schema-budget audit server_a_tools.json server_b_tools.json mcp_config.json 
 mcp-schema-budget audit examples/bloated_tools.json --format json
 mcp-schema-budget audit examples/bloated_tools.json --format sarif --strict
 
-# List all built-in diagnostic rules (MTB001-MTB009)
+# List all built-in diagnostic rules (MTB001-MTB010)
 mcp-schema-budget rules
 ```
 
 ### Supported Input Formats (UTF-8 BOM Safe, 5 MiB Bounded Read)
 
-| Format | JSON Structure | What Is Audited |
+| Format | JSON / Markdown Structure | What Is Audited |
 | :--- | :--- | :--- |
 | Raw `tools/list` | `{"tools": [...]}` | Every tool's tokens, bytes, chars, parameters, nesting depth, descriptions, and pagination/file-read bounds |
 | Raw `resources/list` & templates | `{"resources": [...]}` / `{"resourceTemplates": [...]}` | Resource metadata tokens, declared vs base64 wire size against `--max-resource-bytes`, and missing `size` on `file://`/media URIs |
 | JSON-RPC 2.0 envelope | `{"jsonrpc": "2.0", "result": {"tools": [...], "resources": [...]}}` | Unwraps `result.tools`, `result.resources`, and `result.resourceTemplates` automatically |
 | Multi-server catalog | `{"servers": {"name": {"tools": [...], "resources": [...], "skills": [...]}}}` | Per-server breakdown, cross-server duplicates, nested resources, and optional server skills |
 | MCP server config | `{"mcpServers": {"name": {...}}}` | Server count, sanitized static registration overhead, and optional nested skills/resources (never prints secrets) |
-| Connector / plugin skills | `{"connectors": {...}}`, `{"plugins": {...}}`, `{"skills": [...]}` | Per-connector skill count, token overhead, disabled status, and combined skill token caps |
+| Connector / plugin skills | `{"connectors": {...}}`, `{"plugins": {...}}`, `{"skills": [...]}` | Per-connector skill count, token overhead, disabled status, and combined skill token caps (`MTB007`) |
+| Markdown Agent Skills & `llms.txt` | `SKILL.md`, `*.md`, `*.mdc`, `llms.txt`, `llms-full.txt`, or `--skills-dir DIR` | Stdlib YAML frontmatter always-on description tokens vs on-demand body tokens and explicit Skill-vs-MCP overlap (`MTB010`) |
 
 ### Exit Codes
 
@@ -108,7 +113,7 @@ mcp-schema-budget audit examples/lean_tools.json
 
 <!-- verify-cli: audit examples/lean_tools.json -->
 ```text
-mcp-schema-budget v0.3.0 | files=1 | servers=1 | tools=3 | tokens=296/4,000 (0.23% of 128k ctx)
+mcp-schema-budget v0.4.0 | files=1 | servers=1 | tools=3 | tokens=296/4,000 (0.23% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL            SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -128,7 +133,7 @@ mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 
 <!-- verify-cli: audit examples/bloated_tools.json --max-total-tokens 600 -->
 ```text
-mcp-schema-budget v0.3.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
+mcp-schema-budget v0.4.0 | files=1 | servers=2 | tools=4 | tokens=4,084/600 (3.19% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL                      SERVER     TOKENS  PARAMS  DEPTH   BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -160,7 +165,7 @@ mcp-schema-budget audit examples/connector_skills.json --strict
 
 <!-- verify-cli: audit examples/connector_skills.json --strict -->
 ```text
-mcp-schema-budget v0.3.0 | files=1 | servers=1 | tools=2 | skills=36 | tokens=1,746/4,000 (1.36% of 128k ctx)
+mcp-schema-budget v0.4.0 | files=1 | servers=1 | tools=2 | skills=36 | tokens=1,746/4,000 (1.36% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL              SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -193,7 +198,7 @@ mcp-schema-budget audit examples/unbounded_resources.json --strict
 
 <!-- verify-cli: audit examples/unbounded_resources.json --strict -->
 ```text
-mcp-schema-budget v0.3.0 | files=1 | servers=1 | tools=2 | resources=3 | tokens=324/4,000 (0.25% of 128k ctx)
+mcp-schema-budget v0.4.0 | files=1 | servers=1 | tools=2 | resources=3 | tokens=324/4,000 (0.25% of 128k ctx)
 ------------------------------------------------------------------------------
 TOOL             SERVER      TOKENS  PARAMS  DEPTH  BYTES  STATUS
 ------------------------------------------------------------------------------
@@ -219,7 +224,40 @@ WARNING   MTB009  read_media_file        Unbounded file/media read tool schema h
 FAIL (strict): 324/4,000 tokens (0.25% of 128k ctx) | 0 error(s), 3 warning(s).
 ```
 
-### 5. Built-In Diagnostic Rules (`rules`)
+### 5. Markdown Agent Skills & Skill-vs-MCP Overlap (`MTB010`, `FAIL (strict)`, `exit 1`)
+
+```powershell
+mcp-schema-budget audit examples/skills/tools.json --skills-dir examples/skills --strict
+```
+
+<!-- verify-cli: audit examples/skills/tools.json --skills-dir examples/skills --strict -->
+```text
+mcp-schema-budget v0.4.0 | files=4 | servers=1 | tools=2 | tokens=140/4,000 (0.11% of 128k ctx)
+------------------------------------------------------------------------------
+TOOL                    SERVER     TOKENS  PARAMS  DEPTH  BYTES  STATUS
+------------------------------------------------------------------------------
+create_issue            github         70       2      1    263  OK
+list_repository_issues  github         70       2      1    271  OK
+------------------------------------------------------------------------------
+TOTAL                   1 server      140       4      1    534  WARN
+
+------------------------------------------------------------------------------
+SKILL FILES          KIND   FM_TOK  DESC_TOK  BODY_TOK  FILE_TOK  STATUS
+------------------------------------------------------------------------------
+verbose-audit-skill  skill     220       210        54       282  FAIL
+github-triage        skill      24        15        41        85  OK
+release-notes        skill      23        13        31        62  OK
+------------------------------------------------------------------------------
+
+SEVERITY  RULE    TARGET               MESSAGE
+----------------------------------------------------------------------------------------------------------------
+WARNING   MTB010  verbose-audit-skill  Skill 'verbose-audit-skill' frontmatter description uses 210 tokens (> 120 always-on budget).
+INFO      MTB010  github-triage        Skill 'github-triage' explicitly references mounted MCP surface (qualified:mcp__github__create_issue,allowed-tools:mcp__github__create_issue,tool-ref:list_repository_issues).
+----------------------------------------------------------------------------------------------------------------
+FAIL (strict): 140/4,000 tokens (0.11% of 128k ctx) | 0 error(s), 1 warning(s).
+```
+
+### 6. Built-In Diagnostic Rules (`rules`)
 
 ```powershell
 mcp-schema-budget rules
@@ -238,6 +276,7 @@ MTB006  WARNING   context     High context-window share consumed by tool schemas
 MTB007  WARNING   skills      Auto-injected connector or plugin skills exceed budget
 MTB008  WARNING   payload     Unbounded bulk-retrieval tool schema missing limit parameter
 MTB009  WARNING   resources   Unbounded file/media read tool or oversized MCP resource
+MTB010  WARNING   skills      Markdown skill frontmatter/body token bloat or MCP overlap
 ```
 
 ---
@@ -255,6 +294,7 @@ MTB009  WARNING   resources   Unbounded file/media read tool or oversized MCP re
 | `MTB007` | `WARNING` | `--max-skills-per-connector`, `--max-skill-tokens` | `10`, `1500` | Auto-injected connector/plugin skills exceeding count or token caps (individually or combined) |
 | `MTB008` | `WARNING` | — | — | Bulk-retrieval tool schemas (`list_*`, `search_*`, `query_*`, `export_*`, etc.) missing limit or pagination parameters |
 | `MTB009` | `WARNING` | `--max-resource-bytes` | `10485760` (10 MiB) | Unbounded file/media read tools (`read_media_file`, `read_file`, etc.) missing size/range caps, oversized MCP resources (base64-adjusted for binary/media MIME types), or concrete `file://`/media resources omitting `size` |
+| `MTB010` | `WARNING` (`INFO` for overlap) | `--max-skill-desc-tokens`, `--max-skill-body-tokens`, `--skills-dir` | `120`, `1500` | Markdown Agent Skill (`SKILL.md`, `*.md`, `llms.txt`) always-on frontmatter description bloat, on-demand body bloat (`llms-full.txt` exempt), and explicit Skill-vs-MCP overlap (`INFO`) |
 
 ---
 
@@ -283,8 +323,8 @@ Because it requires zero external tokenizer files or API calls, estimates are 10
 - **`v0.1.0`:** Core `audit`, `rules`, and `version` CLI; raw `tools/list`, JSON-RPC 2.0, multi-server catalog, and `mcpServers` config support; deterministic offline estimator; `MTB001`–`MTB006`; `table`/`json`/`sarif` outputs.
 - **`v0.2.0`:** Connector/plugin skill token budget auditing (`MTB007`), unbounded bulk-retrieval payload auditing (`MTB008`), bounded 5 MiB reads, and UTF-16 BOM guidance.
 - **`v0.3.0`:** MCP `resources/list` & `resourceTemplates` parsing, unbounded file/media read & resource transport-limit auditing (`MTB009`, `--max-resource-bytes`, base64 wire expansion), and URI/WSL/query-string redaction hardening.
-- **`v0.4.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) to catch per-PR token regressions and schema bloat deltas in CI.
-- **`v0.5.0`:** Optional config file (`mcp-schema-budget.toml`) for per-server budgets, allowlists, and custom provider framing profiles.
+- **`v0.4.0`:** Native Markdown Agent Skill (`SKILL.md`/`llms.txt`) stdlib YAML frontmatter & body token budgeting, `--skills-dir` network-safe walking, Skill-vs-MCP explicit overlap (`MTB010`), and byte-identical `v0.3.0` JSON compatibility for JSON-only audits.
+- **`v0.5.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) and optional `mcp-schema-budget.toml` project config.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON contract and long-term SemVer guarantee.
 
 ---

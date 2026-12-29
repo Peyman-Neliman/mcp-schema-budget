@@ -30,13 +30,13 @@ def test_cli_version_rules_and_help(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert main(["rules"]) == int(ExitCode.CLEAN)
     rules_out = capsys.readouterr().out
-    for idx in range(1, 10):
-        assert f"MTB00{idx}" in rules_out
+    for idx in range(1, 11):
+        assert f"MTB{idx:03d}" in rules_out
 
     assert main(["rules", "--format", "json"]) == int(ExitCode.CLEAN)
     rules_json = json.loads(capsys.readouterr().out)
     assert rules_json["schema_version"] == "1.0"
-    assert len(rules_json["rules"]) == 9
+    assert len(rules_json["rules"]) == 10
 
 
 def test_python_dash_m_entrypoint() -> None:
@@ -89,7 +89,7 @@ def test_cli_audit_table_json_sarif_and_top(capsys: pytest.CaptureFixture[str]) 
     assert sarif["$schema"].endswith("sarif-2.1.0.json")
     run = sarif["runs"][0]
     assert run["tool"]["driver"]["name"] == "mcp-schema-budget"
-    assert len(run["tool"]["driver"]["rules"]) == 9
+    assert len(run["tool"]["driver"]["rules"]) == 10
     assert len(run["results"]) >= 6
     assert all("locations" in r and "ruleId" in r for r in run["results"])
 

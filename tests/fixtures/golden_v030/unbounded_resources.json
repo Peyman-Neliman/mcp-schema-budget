@@ -1,0 +1,165 @@
+{
+  "schema_version": "1.0",
+  "tool": "mcp-schema-budget",
+  "tool_version": "0.3.0",
+  "estimator": "deterministic-bpe-heuristic-v1",
+  "status": "WARN",
+  "exit_code": 0,
+  "strict": false,
+  "thresholds": {
+    "max_total_tokens": 4000,
+    "max_tool_tokens": 500,
+    "max_desc_chars": 300,
+    "max_params": 12,
+    "max_depth": 4,
+    "context_window": 128000,
+    "max_context_pct": 5.0,
+    "max_skills_per_connector": 10,
+    "max_skill_tokens": 1500,
+    "max_resource_bytes": 10485760,
+    "top": null,
+    "disabled_rules": []
+  },
+  "summary": {
+    "files_audited": 1,
+    "servers_count": 1,
+    "tools_count": 2,
+    "displayed_tools_count": 2,
+    "server_configs_count": 0,
+    "skill_groups_count": 0,
+    "skills_count": 0,
+    "resources_count": 3,
+    "total_tool_tokens": 174,
+    "total_config_tokens": 0,
+    "total_skill_tokens": 0,
+    "total_resource_tokens": 150,
+    "total_tokens": 324,
+    "total_json_bytes": 1241,
+    "total_chars": 1241,
+    "context_share_pct": 0.25,
+    "errors": 0,
+    "warnings": 3,
+    "infos": 0
+  },
+  "sources": [
+    {
+      "path": "examples/unbounded_resources.json",
+      "format": "mixed",
+      "has_bom": false,
+      "tools_count": 2,
+      "server_configs_count": 0,
+      "skill_groups_count": 0,
+      "resources_count": 3
+    }
+  ],
+  "server_configs": [],
+  "skill_groups": [],
+  "resources": [
+    {
+      "name": "dashboard_capture.png",
+      "uri": "file:///workspace/assets/dashboard_capture.png",
+      "server": "filesystem",
+      "source_path": "examples/unbounded_resources.json",
+      "mime_type": "image/png",
+      "declared_size_bytes": 8388608,
+      "is_template": false,
+      "tokens": 54,
+      "json_bytes": 189,
+      "char_count": 189,
+      "status": "WARN"
+    },
+    {
+      "name": "raw_dump.bin",
+      "uri": "file:///workspace/exports/raw_dump.bin",
+      "server": "filesystem",
+      "source_path": "examples/unbounded_resources.json",
+      "mime_type": "application/octet-stream",
+      "declared_size_bytes": null,
+      "is_template": false,
+      "tokens": 48,
+      "json_bytes": 181,
+      "char_count": 181,
+      "status": "WARN"
+    },
+    {
+      "name": "release_notes.txt",
+      "uri": "file:///workspace/docs/release_notes.txt",
+      "server": "filesystem",
+      "source_path": "examples/unbounded_resources.json",
+      "mime_type": "text/plain",
+      "declared_size_bytes": 4096,
+      "is_template": false,
+      "tokens": 48,
+      "json_bytes": 169,
+      "char_count": 169,
+      "status": "OK"
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_file",
+      "server": "filesystem",
+      "source_path": "examples/unbounded_resources.json",
+      "tokens": 109,
+      "json_bytes": 431,
+      "char_count": 431,
+      "param_count": 3,
+      "schema_depth": 1,
+      "description_chars": 75,
+      "max_param_desc_chars": 42,
+      "verbose_param_count": 0,
+      "has_description": true,
+      "status": "OK"
+    },
+    {
+      "name": "read_media_file",
+      "server": "filesystem",
+      "source_path": "examples/unbounded_resources.json",
+      "tokens": 65,
+      "json_bytes": 271,
+      "char_count": 271,
+      "param_count": 1,
+      "schema_depth": 1,
+      "description_chars": 77,
+      "max_param_desc_chars": 42,
+      "verbose_param_count": 0,
+      "has_description": true,
+      "status": "WARN"
+    }
+  ],
+  "findings": [
+    {
+      "rule_id": "MTB009",
+      "severity": "warning",
+      "path": "examples/unbounded_resources.json",
+      "tool_name": null,
+      "resource_name": "dashboard_capture.png",
+      "server_name": "filesystem",
+      "message": "Resource 'dashboard_capture.png' (8,388,608 bytes, ~11,184,812 bytes base64 wire) exceeds --max-resource-bytes limit 10,485,760.",
+      "remediation": "Add an explicit size or range cap (max_bytes, head/tail, start_line/end_line, or byte_offset/length) to file/media read tools, declare accurate 'size' metadata on resources, and bound payloads below the transport limit.",
+      "evidence": "size_bytes=8388608, wire_bytes=11184812, encoding=base64, max_resource_bytes=10485760"
+    },
+    {
+      "rule_id": "MTB009",
+      "severity": "warning",
+      "path": "examples/unbounded_resources.json",
+      "tool_name": null,
+      "resource_name": "raw_dump.bin",
+      "server_name": "filesystem",
+      "message": "Resource 'raw_dump.bin' omits 'size' metadata, risking unbounded resources/read transport disconnects.",
+      "remediation": "Add an explicit size or range cap (max_bytes, head/tail, start_line/end_line, or byte_offset/length) to file/media read tools, declare accurate 'size' metadata on resources, and bound payloads below the transport limit.",
+      "evidence": "uri=file:///workspace/exports/raw_dump.bin, mime_type=application/octet-stream, size_bytes=unknown"
+    },
+    {
+      "rule_id": "MTB009",
+      "severity": "warning",
+      "path": "examples/unbounded_resources.json",
+      "tool_name": "read_media_file",
+      "resource_name": null,
+      "server_name": "filesystem",
+      "message": "Unbounded file/media read tool schema has no size or range cap parameter.",
+      "remediation": "Add an explicit size or range cap (max_bytes, head/tail, start_line/end_line, or byte_offset/length) to file/media read tools, declare accurate 'size' metadata on resources, and bound payloads below the transport limit.",
+      "evidence": "params=1"
+    }
+  ]
+}

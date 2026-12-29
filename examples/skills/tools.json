@@ -1,0 +1,29 @@
+{
+  "server": "github",
+  "tools": [
+    {
+      "name": "create_issue",
+      "description": "Create a new GitHub issue in a repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name" },
+          "title": { "type": "string", "description": "Issue title" }
+        },
+        "required": ["repo", "title"]
+      }
+    },
+    {
+      "name": "list_repository_issues",
+      "description": "List open issues in a repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name" },
+          "limit": { "type": "integer", "description": "Maximum results to return" }
+        },
+        "required": ["repo"]
+      }
+    }
+  ]
+}
