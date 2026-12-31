@@ -4,8 +4,17 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](https://github.com/Peyman-Neliman/mcp-schema-budget/blob/main/pyproject.toml)
+[![PyPI](https://img.shields.io/pypi/v/mcp-schema-budget.svg)](https://pypi.org/project/mcp-schema-budget/)
 
-**Offline, read-only CLI auditing MCP `tools/list`, `resources/list`, server configs, and connector skill manifests for token bloat, unbounded retrieval/file-read schemas, and transport budget thresholds.**
+**See exactly which MCP tools and Agent Skills eat your context window — offline, read-only, zero dependencies.**
+
+Audit a saved `tools/list` JSON export with [uv](https://docs.astral.sh/uv/) (zero global install):
+
+```bash
+uvx mcp-schema-budget audit tools.json
+```
+
+> **Note on input types:** Auditing an `mcpServers` config file counts configured servers; to rank individual tools by schema token cost, pass a saved `tools/list` JSON export (see [Get Your Own Input](#get-your-own-input-toolslist) below).
 
 ![mcp-schema-budget terminal demo](https://raw.githubusercontent.com/Peyman-Neliman/mcp-schema-budget/main/examples/demo.gif)
 
@@ -13,10 +22,10 @@
 
 ## Why mcp-schema-budget?
 
-Every enabled Model Context Protocol (MCP) server and connector injects its `tools/list` JSON schemas—and often dozens of auto-injected connector or plugin skills—into the LLM system prompt on **every single turn**:
+Enabled Model Context Protocol (MCP) servers and connectors commonly load their `tools/list` JSON schemas—and often auto-injected connector or plugin skills—into the agent's context window (some clients load tools upfront on every turn, while others defer schemas on demand):
 
-- A handful of monolithic "mega-tools" with 15+ parameters, deep JSON Schema nesting, and prose-length descriptions can silently burn **4,000–25,000+ tokens** before the user types a single word.
-- Connectors and plugins auto-injecting 20–90 skills can silently add **1,500–3,000+ tokens** per session even when individual tools look lean.
+- As an illustrative example from this repo's bundled fixture (`examples/bloated_tools.json`), just **4 tools across 2 servers** consume **4,084 estimated tokens**, with two monolithic tools accounting for **3,894 tokens (~95%)** before the user types a word (compared to **296 tokens** in `examples/lean_tools.json`).
+- Auto-injected connector/plugin skill catalogs can add thousands of extra tokens even when individual tool definitions look small.
 - Unbounded bulk-retrieval tools (`list_*`, `search_*`, `query_*`, `export_*`) missing `limit`/`page_size`/`cursor` parameters invite runaway response payloads, while duplicate tool names degrade model tool-selection reliability.
 - Unbounded file/media read tools (`read_media_file`, `read_file` without `head`/`tail` or `max_bytes`) and oversized or unsized MCP resources (for example, an 8 MiB `image/png` expanding to ~10.67 MiB in base64) can sever stdio MCP connections over the 10 MiB transport limit.
 - Markdown Agent Skills (`SKILL.md`, `*.md`, `llms.txt`) preload YAML frontmatter `name` + `description` on every turn and load their full body on demand, and can silently overlap mounted MCP tool/server surfaces (`MTB010`).
@@ -30,7 +39,7 @@ Every enabled Model Context Protocol (MCP) server and connector injects its `too
 
 Requires Python `>=3.10` (stdlib only):
 
-```powershell
+```bash
 pip install mcp-schema-budget
 
 # Or run directly without global install:
@@ -52,7 +61,7 @@ Read https://raw.githubusercontent.com/Peyman-Neliman/mcp-schema-budget/main/llm
 
 ## Quickstart
 
-```powershell
+```bash
 # Audit a clean MCP tools/list export against default budgets (4,000 tokens / 128k ctx)
 mcp-schema-budget audit examples/lean_tools.json
 
@@ -101,13 +110,33 @@ mcp-schema-budget rules
 
 ---
 
+## Get Your Own Input (`tools/list`)
+
+`mcp-schema-budget` stays strictly offline and never spawns your MCP servers. To audit your own server's real tool schemas, save its `tools/list` response to `tools.json`:
+
+1. **From MCP Inspector / client debug logs:** Copy the JSON result of a `tools/list` request (`{"tools": [...]}` or full JSON-RPC `{"jsonrpc": "2.0", "result": {"tools": [...]}}`) into `tools.json`.
+2. **From a Python MCP server test (e.g., FastMCP / official `mcp` SDK):**
+   ```python
+   import json
+   # Inside your existing test/client session:
+   res = await session.list_tools()
+   with open("tools.json", "w", encoding="utf-8") as f:
+       json.dump({"tools": [t.model_dump() for t in res.tools]}, f, indent=2)
+   ```
+3. **Run the audit (or enforce in CI):**
+   ```bash
+   uvx mcp-schema-budget audit tools.json --max-total-tokens 4000 --strict
+   ```
+
+---
+
 ## Verified Live CLI Output
 
 All outputs below were captured verbatim from running `mcp-schema-budget`.
 
 ### 1. Clean Lean Toolset (`PASS`, `exit 0`)
 
-```powershell
+```bash
 mcp-schema-budget audit examples/lean_tools.json
 ```
 
@@ -127,7 +156,7 @@ PASS: Within budget (296/4,000 tokens, 0.23% of 128k ctx); 0 error(s), 0 warning
 
 ### 2. Bloated Multi-Server Catalog (`OVER_BUDGET`, `exit 1`)
 
-```powershell
+```bash
 mcp-schema-budget audit examples/bloated_tools.json --max-total-tokens 600
 ```
 
@@ -159,7 +188,7 @@ OVER_BUDGET: 4,084/600 tokens (3.19% of 128k ctx) | 3 error(s), 4 warning(s).
 
 ### 3. Connector Skill Bloat & Unbounded Bulk Retrieval (`FAIL (strict)`, `exit 1`)
 
-```powershell
+```bash
 mcp-schema-budget audit examples/connector_skills.json --strict
 ```
 
@@ -192,7 +221,7 @@ FAIL (strict): 1,746/4,000 tokens (1.36% of 128k ctx) | 0 error(s), 2 warning(s)
 
 ### 4. Unbounded File/Media Reads & MCP Resources (`FAIL (strict)`, `exit 1`)
 
-```powershell
+```bash
 mcp-schema-budget audit examples/unbounded_resources.json --strict
 ```
 
@@ -226,7 +255,7 @@ FAIL (strict): 324/4,000 tokens (0.25% of 128k ctx) | 0 error(s), 3 warning(s).
 
 ### 5. Markdown Agent Skills & Skill-vs-MCP Overlap (`MTB010`, `FAIL (strict)`, `exit 1`)
 
-```powershell
+```bash
 mcp-schema-budget audit examples/skills/tools.json --skills-dir examples/skills --strict
 ```
 
@@ -259,7 +288,7 @@ FAIL (strict): 140/4,000 tokens (0.11% of 128k ctx) | 0 error(s), 1 warning(s).
 
 ### 6. Built-In Diagnostic Rules (`rules`)
 
-```powershell
+```bash
 mcp-schema-budget rules
 ```
 
@@ -326,6 +355,23 @@ Because it requires zero external tokenizer files or API calls, estimates are 10
 - **`v0.4.0`:** Native Markdown Agent Skill (`SKILL.md`/`llms.txt`) stdlib YAML frontmatter & body token budgeting, `--skills-dir` network-safe walking, Skill-vs-MCP explicit overlap (`MTB010`), and byte-identical `v0.3.0` JSON compatibility for JSON-only audits.
 - **`v0.5.0`:** Baseline diffing (`mcp-schema-budget diff base.json head.json`) and optional `mcp-schema-budget.toml` project config.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON contract and long-term SemVer guarantee.
+
+---
+
+## Related Tools
+
+- [rulesmd-lint](https://github.com/Peyman-Neliman/rulesmd-lint) — Lint `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, and Agent Skills for conflicts and hidden Unicode.
+- [win-mcp-doctor](https://github.com/Peyman-Neliman/win-mcp-doctor) — Diagnose Windows & cross-client MCP configs and logs (`spawn npx ENOENT`, `.ps1`, secrets).
+- [agent-transcript-audit](https://github.com/Peyman-Neliman/agent-transcript-audit) — Audit Claude Code & Codex transcripts for silent re-read loops, retry storms, and cache thrashing.
+- [vram-sizer](https://github.com/Peyman-Neliman/vram-sizer) — Estimate local LLM VRAM, GGUF headers, KV-cache growth, and multi-GPU splits offline.
+
+---
+
+## Feedback
+
+Found a false positive or have a suggestion? [Open an issue](https://github.com/Peyman-Neliman/mcp-schema-budget/issues). For updates, follow [@peyman_jafary on X](https://x.com/peyman_jafary).
+
+If `mcp-schema-budget` is useful to you, a GitHub star helps other developers find it.
 
 ---
 
