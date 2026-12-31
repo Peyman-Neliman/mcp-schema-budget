@@ -118,6 +118,7 @@ mcp-schema-budget rules
 2. **From a Python MCP server test (e.g., FastMCP / official `mcp` SDK):**
    ```python
    import json
+
    # Inside your existing test/client session:
    res = await session.list_tools()
    with open("tools.json", "w", encoding="utf-8") as f:
